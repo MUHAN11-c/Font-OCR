@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PaddleOCR 文字检测</title>
+<!--
+  PaddleOCR Web 前端
+  ──────────────────────
+  功能: 拖拽/选择图片 → 上传 → 显示检测框 + 识别文本
+  接口: POST /detect (上传图片), GET /info (设备信息)
+-->
+<style>
+/* ── 全局重置 ── */
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:system-ui,-apple-system,sans-serif;background:#f5f6fa;color:#333;min-height:100vh}
+
+/* ── 顶部标题栏 ── */
+.header{background:linear-gradient(135deg,#1a56db,#3b82f6);color:#fff;padding:16px 20px;text-align:center}
+.header h1{font-size:1.4em}
+.header p{font-size:0.85em;opacity:0.85;margin-top:2px}
+
+/* ── 主容器（左侧边栏 + 右侧内容） ── */
+.container{max-width:1500px;margin:0 auto;padding:16px;display:flex;gap:16px;align-items:flex-start}
+/* 左侧参数面板 */
+.sidebar{width:200px;flex-shrink:0;position:sticky;top:16px}
+.sidebar h3{font-size:0.85em;color:#64748b;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #e2e8f0}
+.sidebar label{display:flex;flex-direction:column;gap:4px;font-size:0.78em;color:#475569;margin-bottom:14px}
+.sidebar label .lbl-row{display:flex;justify-content:space-between;align-items:center}
+.sidebar input[type=range]{width:100%;accent-color:#3b82f6}
+.sidebar .val{font-weight:600;color:#1e40af;font-size:0.9em}
+/* 右侧主内容 */
+.main{flex:1;min-width:0}
+
+/* ── 拖拽上传区 ── */
+.dropzone{
+  border:3px dashed #cbd5e1;border-radius:14px;padding:40px 20px;
+  text-align:center;background:#fff;cursor:pointer;transition:0.2s;margin-bottom:16px
+}
+.dropzone:hover,.dropzone.drag{border-color:#3b82f6;background:#eff6ff}
+.dropzone svg{width:44px;height:44px;color:#94a3b8;margin-bottom:8px}
+.dropzone:hover svg{color:#3b82f6}
+.dropzone p{color:#94a3b8;font-size:0.9em}
+.dropzone .btn{
+  display:inline-block;margin-top:10px;padding:7px 20px;background:#3b82f6;
+  color:#fff;border-radius:8px;font-size:0.85em;cursor:pointer
+}
+.dropzone .btn:hover{background:#2563eb}
+input[type=file]{display:none}
+
+/* ── 加载指示器 ── */
+.spinner{display:none;text-align:center;padding:32px}
+.spinner.show{display:block}
+.spinner .ring{
+  width:32px;height:32px;border:4px solid #e2e8f0;border-top-color:#3b82f6;
+  border-radius:50%;animation:spin 0.8s linear infinite;margin:0 auto 10px
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner p{color:#94a3b8;font-size:0.85em}
+
+/* ── 结果面板 ── */
+.result{display:none;padding:16px;background:#fff;border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.result-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.result-header h2{font-size:1.1em;color:#1e293b}
+
+/* 统计徽章 */
+.badge{
+  display:inline-block;padding:4px 12px;background:#dbeafe;color:#1e40af;
+  border-radius:20px;font-size:0.8em;font-weight:600
+}
+
+/* ── 图片对比区（原图 | 标注图） ── */
+.image-panel{display:flex;gap:14px;flex-wrap:wrap}
+.image-panel>div{flex:1;min-width:300px}
+.image-panel>div.wide{flex:2;min-width:500px}
+.image-panel h3{font-size:0.85em;color:#64748b;margin-bottom:6px;text-align:center}
+.image-panel img{width:100%;border-radius:10px;border:1px solid #e2e8f0}
+
+/* ── 识别文本表格 ── */
+.texts{margin-top:16px}
+.texts h3{font-size:0.95em;color:#1e293b;margin-bottom:10px}
+.toggle-hd{cursor:pointer;user-select:none;display:flex;align-items:center;gap:6px}
+.toggle-hd:hover{color:#3b82f6}
+.toggle-arrow{font-size:0.7em;transition:transform 0.2s}
+.toggle-arrow.collapsed{transform:rotate(-90deg)}
+.q-pass{color:#16a34a;font-weight:600}
+.q-fail{color:#dc2626;font-weight:600}
+.table-wrap{overflow-x:auto}
+.table-wrap.collapsed{display:none}
+table{width:100%;border-collapse:collapse;font-size:0.85em}
+th{
+  background:#f8fafc;text-align:left;padding:7px 10px;color:#64748b;
+  font-weight:600;border-bottom:2px solid #e2e8f0
+}
+td{padding:7px 10px;border-bottom:1px solid #f1f5f9}
+tr:hover td{background:#f8fafc}
+td.conf{color:#16a34a;font-weight:600}
+
+/* ── 错误提示 ── */
+.error{display:none;padding:10px 14px;background:#fef2f2;color:#dc2626;border-radius:8px;margin-top:10px}
+.error.show{display:block}
+
+/* ── 质量缺陷卡片 ── */
+.defect-section{margin-top:18px}
+.defect-section h3{font-size:0.95em;color:#1e293b;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.defect-card{background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.08);padding:12px 14px;margin-bottom:10px}
+.defect-card h4{font-size:0.85em;margin-bottom:6px;display:flex;align-items:center;gap:6px}
+.defect-card.q-fail-card h4{color:#dc2626}
+.defect-card.q-pass-card h4{color:#16a34a}
+.defect-card h4 .stats{font-size:0.75em;color:#94a3b8;font-weight:400;margin-left:auto;gap:4px}
+.defect-reason{font-size:0.8em;color:#64748b;margin-bottom:8px;line-height:1.5}
+.defect-imgs{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start}
+.defect-imgs figure{margin:0;text-align:center;background:#f8fafc;padding:4px;border-radius:6px}
+.defect-imgs img{min-height:30px;max-height:80px;height:auto;max-width:200px;border:1px solid #e2e8f0;border-radius:4px;object-fit:contain;display:block}
+.defect-imgs figcaption{font-size:0.7em;color:#94a3b8;margin-top:2px;max-width:60px}
+</style>
+</head>
+<body>
+
+<!-- ═══════════ 页头 ═══════════ -->
+<div class="header">
+  <h1>PaddleOCR 文字检测</h1>
+  <p>PP-OCRv6 | 拖拽图片即检测 | <span id="devBadge">...</span></p>
+</div>
+
+<!-- ═══════════ 主内容 ═══════════ -->
+<div class="container">
+
+  <!-- ═══ 左侧参数面板 ═══ -->
+  <div class="sidebar">
+    <h3>⚙️ 检测参数</h3>
+    <div class="params" id="paramsPanel">
+      <label><span class="lbl-row"><span>置信度阈值</span><span class="val" id="recVal">0.80</span></span><input type="range" id="recMin" min="0" max="1" step="0.01" value="0.80"></label>
+      <label><span class="lbl-row"><span>清晰度阈值</span><span class="val" id="blurVal">0.40</span></span><input type="range" id="blurMin" min="0" max="1" step="0.05" value="0.40"></label>
+      <label><span class="lbl-row"><span>断字阈值</span><span class="val" id="brokenVal">0.55</span></span><input type="range" id="brokenMin" min="0" max="1" step="0.05" value="0.55"></label>
+      <label><span class="lbl-row"><span>不全阈值</span><span class="val" id="incompleteVal">0.40</span></span><input type="range" id="incompleteMin" min="0" max="1" step="0.05" value="0.40"></label>
+    </div>
+    <small style="color:#94a3b8;font-size:0.7em">调节后自动生效，下次检测时应用</small>
+  </div>
+
+  <!-- ═══ 右侧主内容 ═══ -->
+  <div class="main">
+
+  <!-- ── 拖拽上传区 ── -->
+  <div class="dropzone" id="dropzone">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+      <polyline points="17 8 12 3 7 8"/>
+      <line x1="12" y1="3" x2="12" y2="15"/>
+    </svg>
+    <p>拖拽图片到此处，或</p>
+    <label class="btn" for="fileInput">选择文件</label>
+    <input type="file" id="fileInput" accept="image/*">
+  </div>
+
+  <!-- ── 加载动画 ── -->
+  <div class="spinner" id="spinner">
+    <div class="ring"></div>
+    <p>正在检测...</p>
+  </div>
+
+  <!-- ── 错误提示 ── -->
+  <div class="error" id="error"></div>
+
+  <!-- ── 检测结果 ── -->
+  <div class="result" id="result">
+    <div class="result-header">
+      <h2>检测结果</h2>
+      <span class="badge" id="countBadge"></span>
+    </div>
+
+    <!-- ── 统计条 ── -->
+    <div class="stats" id="statsBar" style="display:none">
+      <span>共 <b id="statTotal">0</b> 项</span>
+      <span class="ok">✅ 合格 <b id="statPass">0</b></span>
+      <span class="ng">❌ 不合格 <b id="statFail">0</b></span>
+    </div>
+
+    <!-- 原图 vs 标注图对比 -->
+    <div class="image-panel">
+      <div><h3>📸 原图</h3><img id="origImg" alt="original"></div>
+      <div><h3>🔤 字符映射（逐词框）</h3><img id="charBoxImg" alt="char boxes"></div>
+      <div class="wide"><h3>✅ 检测标注（双面板）</h3><img id="annotImg" alt="annotated"></div>
+    </div>
+
+    <!-- 识别文本列表（可折叠） -->
+    <div class="texts">
+      <h3 class="toggle-hd" onclick="toggleSection('textTableWrap')">
+        识别文本 <span class="toggle-arrow" id="textTableArrow">▼</span>
+      </h3>
+      <div class="table-wrap" id="textTableWrap">
+        <table>
+          <thead>
+            <tr><th><input type="checkbox" id="checkAll" checked onchange="toggleAll(this)" title="全选/取消"></th><th>#</th><th>文本</th><th>识别率</th><th>清晰度</th><th>断字</th><th>不全</th><th>模板</th><th>毛刺</th></tr>
+          </thead>
+          <tbody id="textTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 质量缺陷分析 ── -->
+  <div class="defect-section" id="defectSection" style="display:none">
+    <h3>🔍 质量分析
+      <span style="color:#94a3b8;font-weight:400;font-size:0.85em">（<b id="defectTotal">0</b>项不合格）</span>
+      <label style="margin-left:auto;font-size:0.75em;cursor:pointer;color:#64748b;user-select:none">
+        <input type="checkbox" id="showFailOnly" checked onchange="toggleQualityView()"> 仅不合格
+      </label>
+    </h3>
+    <div id="defectCards"></div>
+  </div>
+
+  </div><!-- .main -->
+</div>
+
+<!-- ═══════════ JavaScript ═══════════ -->
+<script>
+// ── 页面加载：获取设备信息 ──
+fetch('/info')
+  .then(r => r.json())
+  .then(info => {
+    document.getElementById('devBadge').textContent =
+      info.device.toUpperCase() + ' | Paddle ' + info.paddle_version;
+  });
+
+// ── DOM 引用 ──
+const dz = document.getElementById('dropzone');
+const fi = document.getElementById('fileInput');
+const sp = document.getElementById('spinner');
+const err = document.getElementById('error');
+const rs = document.getElementById('result');
+
+// ── 拖拽事件 ──
+dz.addEventListener('dragover', e => {
+  e.preventDefault();
+  dz.classList.add('drag');
+});
+dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+dz.addEventListener('drop', e => {
+  e.preventDefault();
+  dz.classList.remove('drag');
+  if (e.dataTransfer.files.length) run(e.dataTransfer.files[0]);
+});
+
+// ── 点击上传 / 文件选择 ──
+dz.addEventListener('click', () => fi.click());
+fi.addEventListener('change', () => {
+  if (fi.files.length) run(fi.files[0]);
+});
+
+/**
+ * 核心流程: 上传图片 → 调用 /detect → 显示结果
+ */
+async function run(file) {
+  // 校验文件类型
+  if (!file.type.startsWith('image/')) {
+    showErr('请上传图片文件');
+    return;
+  }
+
+  // ── 预览原图 ──
+  const reader = new FileReader();
+  reader.onload = e => {
+    document.getElementById('origImg').src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+
+  // ── 显示加载 ──
+  rs.style.display = 'none';
+  err.classList.remove('show');
+  sp.classList.add('show');
+
+  try {
+    // ── 发送检测请求 ──
+    const formData = new FormData();
+    formData.append('image', file);
+    const res = await fetch('/detect', { method: 'POST', body: formData });
+    const data = await res.json();
+
+    // 服务端错误
+    if (data.error) {
+      showErr(data.error);
+      return;
+    }
+
+    // ── 显示标注图 ──
+    document.getElementById('annotImg').src = data.annotated;
+    // ── 显示字符映射图 ──
+    if (data.char_boxes_image) {
+      document.getElementById('charBoxImg').src = data.char_boxes_image;
+    }
+
+    // ── 显示统计信息 ──
+    document.getElementById('countBadge').innerHTML =
+      data.count + ' texts | ' +
+      data.size[0] + '×' + data.size[1] + ' | ' +
+      '<span style="color:#16a34a">' + data.time + 's</span>';
+
+    // ── 质量统计条 ──
+    document.getElementById('statTotal').textContent = data.count;
+    document.getElementById('statPass').textContent = data.pass_count || 0;
+    document.getElementById('statFail').textContent = data.fail_count || 0;
+    document.getElementById('statsBar').style.display = 'flex';
+
+    // ── 渲染表格（含质量列 + 参与分析复选框） ──
+    let rows = '';
+    const hasQuality = data.quality_visuals && data.quality_visuals.length > 0;
+    data.results.forEach((r, i) => {
+      const q = r.quality || {};
+      const b = (v, pass) => `<span class="${pass ? 'q-pass' : 'q-fail'}">${v}</span>`;
+      rows +=
+        `<tr>
+          <td><input type="checkbox" class="row-check" data-idx="${i}" checked onchange="onRowToggle(this)"></td>
+          <td>${i + 1}</td>
+          <td>${esc(r.text)}</td>
+          <td class="conf">${Math.round(r.confidence * 100)}%</td>
+          <td>${b(q.blur, q.blur_pass)}</td>
+          <td>${b(q.broken, q.broken_pass)}</td>
+          <td>${b(q.incomplete, q.incomplete_pass)}</td>
+          <td>${b(q.template, q.template_pass)}</td>
+          <td>${b(q.burr, q.burr_pass)}</td>
+        </tr>`;
+    });
+    document.getElementById('textTable').innerHTML = rows;
+    // 存储质量数据供 checkboxes 使用
+    window._qualityData = data;
+    window._excluded = new Set();
+
+    // ── 质量分析卡片（所有项都展示） ──
+    const defectSection = document.getElementById('defectSection');
+    const defectCards = document.getElementById('defectCards');
+    if (data.quality_visuals && data.quality_visuals.length > 0) {
+      let cards = '';
+      data.quality_visuals.forEach(item => {
+        const q = item.quality;
+        const v = item.visuals;
+        const allPass = q.blur_pass && q.broken_pass && q.incomplete_pass &&
+                       q.template_pass && q.burr_pass;
+        const icon = allPass ? '✅' : '❌';
+        const cardClass = allPass ? '' : 'style="border-left:3px solid #dc2626"';
+        // 缺陷原因摘要
+        const issues = [];
+        if (!q.blur_pass) issues.push(`模糊(${q.blur})`);
+        if (!q.broken_pass) issues.push(`断字(${q.broken})`);
+        if (!q.incomplete_pass) issues.push(`不全(填充${q.fill_pct||'?'})`);
+        if (!q.template_pass) issues.push(`模板差分异常(${q.template})`);
+        if (!q.burr_pass) issues.push(`毛刺(${q.burr})`);
+        const issueText = issues.length > 0 ? ` — ⚠ ${issues.join('、')}` : '';
+        const detail = q.detail || '';
+        const reasonHtml = detail
+          ? `<div class="defect-reason">📋 ${esc(detail)}</div>` : '';
+
+        cards += `<div class="defect-card ${allPass ? 'q-pass-card' : 'q-fail-card'}" data-qidx="${item.index}" ${cardClass}>
+          <h4>${icon} ${esc(item.text)}${issueText}</h4>
+          ${reasonHtml}
+          <div class="defect-imgs">
+            <figure><img src="${v.crop}"><figcaption>裁剪</figcaption></figure>
+            ${v.defect_marked ? `<figure style="border:2px solid ${allPass ? '#16a34a' : '#dc2626'}"><img src="${v.defect_marked}"><figcaption style="font-weight:600;color:${allPass ? '#16a34a' : '#dc2626'}">🔍 缺陷标注</figcaption></figure>` : ''}
+            <figure><img src="${v.laplacian}"><figcaption>边缘热力</figcaption></figure>
+            <figure><img src="${v.binary}"><figcaption>二值化</figcaption></figure>
+            <figure><img src="${v.components}"><figcaption>连通域</figcaption></figure>
+          </div></div>`;
+      });
+      defectCards.innerHTML = cards;
+      defectSection.style.display = 'block';
+      document.getElementById('defectTotal').textContent = data.fail_count || 0;
+      toggleQualityView();
+    } else {
+      defectSection.style.display = 'none';
+    }
+
+    // ── 显示结果面板 ──
+    rs.style.display = 'block';
+
+  } catch (e) {
+    showErr('检测失败: ' + e.message);
+  } finally {
+    sp.classList.remove('show');
+  }
+}
+
+// ── 参数滑块（localStorage 持久化，刷新不丢失） ──
+const recMin = document.getElementById('recMin');
+const blurMin = document.getElementById('blurMin');
+const brokenMin = document.getElementById('brokenMin');
+const incompleteMin = document.getElementById('incompleteMin');
+const recVal = document.getElementById('recVal');
+const blurVal = document.getElementById('blurVal');
+const brokenVal = document.getElementById('brokenVal');
+const incompleteVal = document.getElementById('incompleteVal');
+
+// 默认值（与 config.py 一致）
+const PARAM_DEFAULTS = { rec_score_min: 0.80, blur_min: 0.40, broken_min: 0.55, incomplete_min: 0.40 };
+const PARAM_KEY = 'quality_params';
+
+// 从 localStorage 加载（优先），否则从后端获取
+function loadParams() {
+  const saved = localStorage.getItem(PARAM_KEY);
+  if (saved) {
+    try {
+      const p = JSON.parse(saved);
+      setSliders(p.rec_score_min, p.blur_min, p.broken_min, p.incomplete_min);
+      syncToBackend();
+      return;
+    } catch (e) { /* ignore parse error, fallback to backend */ }
+  }
+  // 没有本地缓存，从后端加载
+  fetch('/quality_params')
+    .then(r => r.json())
+    .then(p => {
+      setSliders(
+        p.rec_score_min ?? PARAM_DEFAULTS.rec_score_min,
+        p.blur_min ?? PARAM_DEFAULTS.blur_min,
+        p.broken_min ?? PARAM_DEFAULTS.broken_min,
+        p.incomplete_min ?? PARAM_DEFAULTS.incomplete_min
+      );
+      saveLocal();
+    })
+    .catch(() => {
+      setSliders(PARAM_DEFAULTS.rec_score_min, PARAM_DEFAULTS.blur_min, PARAM_DEFAULTS.broken_min, PARAM_DEFAULTS.incomplete_min);
+    });
+}
+
+function setSliders(rec, blur, broken, incomplete) {
+  recMin.value = rec; recVal.textContent = rec;
+  blurMin.value = blur; blurVal.textContent = blur;
+  brokenMin.value = broken; brokenVal.textContent = broken;
+  incompleteMin.value = incomplete; incompleteVal.textContent = incomplete;
+}
+
+function saveLocal() {
+  localStorage.setItem(PARAM_KEY, JSON.stringify({
+    rec_score_min: +recMin.value,
+    blur_min: +blurMin.value, broken_min: +brokenMin.value, incomplete_min: +incompleteMin.value
+  }));
+}
+
+let saveTimer;
+function syncToBackend() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    fetch('/quality_params', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        rec_score_min: +recMin.value,
+        blur_min: +blurMin.value, broken_min: +brokenMin.value,
+        incomplete_min: +incompleteMin.value,
+      })
+    });
+  }, 300);
+}
+
+recMin.addEventListener('input', () => { recVal.textContent = (+recMin.value).toFixed(2); saveLocal(); syncToBackend(); });
+blurMin.addEventListener('input', () => { blurVal.textContent = blurMin.value; saveLocal(); syncToBackend(); });
+brokenMin.addEventListener('input', () => { brokenVal.textContent = brokenMin.value; saveLocal(); syncToBackend(); });
+incompleteMin.addEventListener('input', () => { incompleteVal.textContent = incompleteMin.value; saveLocal(); syncToBackend(); });
+
+// 页面加载时恢复参数
+loadParams();
+
+/** 行复选框：排除/恢复参与质量分析 */
+function onRowToggle(cb) {
+  const idx = parseInt(cb.dataset.idx);
+  if (cb.checked) {
+    window._excluded.delete(idx);
+  } else {
+    window._excluded.add(idx);
+  }
+  document.getElementById('checkAll').checked = window._excluded.size === 0;
+  refreshStats();
+  filterQualityCards();
+}
+
+/** 全选/取消 */
+function toggleAll(el) {
+  const checked = el.checked;
+  document.querySelectorAll('.row-check').forEach(cb => {
+    cb.checked = checked;
+    const idx = parseInt(cb.dataset.idx);
+    if (checked) window._excluded.delete(idx);
+    else window._excluded.add(idx);
+  });
+  refreshStats();
+  filterQualityCards();
+}
+
+/** 重算统计（排除未选中的行） */
+function refreshStats() {
+  const data = window._qualityData;
+  if (!data || !data.results) return;
+  let pass = 0, fail = 0;
+  data.results.forEach((r, i) => {
+    if (window._excluded.has(i)) return;
+    const q = r.quality || {};
+    if (q.blur_pass && q.broken_pass && q.incomplete_pass &&
+        q.template_pass && q.burr_pass) pass++;
+    else fail++;
+  });
+  document.getElementById('statTotal').textContent = data.count - window._excluded.size;
+  document.getElementById('statPass').textContent = pass;
+  document.getElementById('statFail').textContent = fail;
+  document.getElementById('defectTotal').textContent = fail;
+}
+
+/** 过滤质量分析卡片 */
+function filterQualityCards() {
+  document.querySelectorAll('.defect-card').forEach(el => {
+    const idx = parseInt(el.dataset.qidx);
+    el.style.display = window._excluded.has(idx) ? 'none' : '';
+  });
+  // 同时遵守"仅不合格"开关
+  toggleQualityView();
+}
+
+/** 折叠/展开区块 */
+function toggleSection(wrapId) {
+  const wrap = document.getElementById(wrapId);
+  const arrow = document.getElementById(wrapId.replace('Wrap','Arrow'));
+  wrap.classList.toggle('collapsed');
+  if (arrow) arrow.classList.toggle('collapsed');
+}
+
+/** 切换质量分析显示：仅不合格 / 全部（排除未选中的行） */
+function toggleQualityView() {
+  const onlyFail = document.getElementById('showFailOnly').checked;
+  document.querySelectorAll('.q-pass-card').forEach(el => {
+    const idx = parseInt(el.dataset.qidx);
+    const excluded = window._excluded && window._excluded.has(idx);
+    el.style.display = (onlyFail || excluded) ? 'none' : '';
+  });
+  // 不合格卡片也要遵守排除
+  document.querySelectorAll('.q-fail-card').forEach(el => {
+    const idx = parseInt(el.dataset.qidx);
+    const excluded = window._excluded && window._excluded.has(idx);
+    el.style.display = excluded ? 'none' : '';
+  });
+}
+
+/** 显示错误信息 */
+function showErr(msg) {
+  err.textContent = msg;
+  err.classList.add('show');
+  sp.classList.remove('show');
+}
+
+/** HTML 转义（防止 XSS） */
+function esc(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+</script>
+</body>
+</html>
