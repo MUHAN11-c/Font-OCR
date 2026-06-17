@@ -1,0 +1,112 @@
+/* ═══════════════════════════════════════════════════════════════════
+   style.css — 镭雕字符质量检测系统 全局样式
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── 全局重置 ── */
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:system-ui,-apple-system,sans-serif;background:#f5f6fa;color:#333;min-height:100vh}
+
+/* ── 顶部标题栏 ── */
+.header{background:linear-gradient(135deg,#1a56db,#3b82f6);color:#fff;padding:16px 20px;text-align:center}
+.header h1{font-size:1.4em}
+.header p{font-size:0.85em;opacity:0.85;margin-top:2px}
+
+/* ── 主容器（左侧边栏 + 右侧内容） ── */
+.container{max-width:1500px;margin:0 auto;padding:16px;display:flex;gap:16px;align-items:flex-start}
+/* 左侧参数面板 */
+.sidebar{width:200px;flex-shrink:0;position:sticky;top:16px}
+.sidebar h3{font-size:0.85em;color:#64748b;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #e2e8f0}
+.sidebar label{display:flex;flex-direction:column;gap:4px;font-size:0.78em;color:#475569;margin-bottom:14px}
+.sidebar label .lbl-row{display:flex;justify-content:space-between;align-items:center}
+.sidebar input[type=range]{width:100%;accent-color:#3b82f6}
+.sidebar .val{font-weight:600;color:#1e40af;font-size:0.9em}
+/* 右侧主内容 */
+.main{flex:1;min-width:0}
+
+/* ── 拖拽上传区 ── */
+.dropzone{
+  border:3px dashed #cbd5e1;border-radius:14px;padding:40px 20px;
+  text-align:center;background:#fff;cursor:pointer;transition:0.2s;margin-bottom:16px
+}
+.dropzone:hover,.dropzone.drag{border-color:#3b82f6;background:#eff6ff}
+.dropzone svg{width:44px;height:44px;color:#94a3b8;margin-bottom:8px}
+.dropzone:hover svg{color:#3b82f6}
+.dropzone p{color:#94a3b8;font-size:0.9em}
+.dropzone .btn{
+  display:inline-block;margin-top:10px;padding:7px 20px;background:#3b82f6;
+  color:#fff;border-radius:8px;font-size:0.85em;cursor:pointer
+}
+.dropzone .btn:hover{background:#2563eb}
+input[type=file]{display:none}
+
+/* ── 加载指示器 ── */
+.spinner{display:none;text-align:center;padding:32px}
+.spinner.show{display:block}
+.spinner .ring{
+  width:32px;height:32px;border:4px solid #e2e8f0;border-top-color:#3b82f6;
+  border-radius:50%;animation:spin 0.8s linear infinite;margin:0 auto 10px
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner p{color:#94a3b8;font-size:0.85em}
+
+/* ── 结果面板 ── */
+.result{display:none;padding:16px;background:#fff;border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.result-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.result-header h2{font-size:1.1em;color:#1e293b}
+
+/* 统计徽章 */
+.badge{
+  display:inline-block;padding:4px 12px;background:#dbeafe;color:#1e40af;
+  border-radius:20px;font-size:0.8em;font-weight:600
+}
+
+/* ── 统计条 ── */
+.stats{display:flex;gap:16px;padding:8px 12px;background:#f8fafc;border-radius:8px;margin-bottom:12px;font-size:0.85em}
+.stats .ok{color:#16a34a}
+.stats .ng{color:#dc2626}
+
+/* ── 图片对比区（原图 | 标注图） ── */
+.image-panel{display:flex;gap:14px;flex-wrap:wrap}
+.image-panel>div{flex:1;min-width:300px}
+.image-panel>div.wide{flex:2;min-width:500px}
+.image-panel h3{font-size:0.85em;color:#64748b;margin-bottom:6px;text-align:center}
+.image-panel img{width:100%;border-radius:10px;border:1px solid #e2e8f0}
+
+/* ── 识别文本表格 ── */
+.texts{margin-top:16px}
+.texts h3{font-size:0.95em;color:#1e293b;margin-bottom:10px}
+.toggle-hd{cursor:pointer;user-select:none;display:flex;align-items:center;gap:6px}
+.toggle-hd:hover{color:#3b82f6}
+.toggle-arrow{font-size:0.7em;transition:transform 0.2s}
+.toggle-arrow.collapsed{transform:rotate(-90deg)}
+.q-pass{color:#16a34a;font-weight:600}
+.q-fail{color:#dc2626;font-weight:600}
+.table-wrap{overflow-x:auto}
+.table-wrap.collapsed{display:none}
+table{width:100%;border-collapse:collapse;font-size:0.85em}
+th{
+  background:#f8fafc;text-align:left;padding:7px 10px;color:#64748b;
+  font-weight:600;border-bottom:2px solid #e2e8f0
+}
+td{padding:7px 10px;border-bottom:1px solid #f1f5f9}
+tr:hover td{background:#f8fafc}
+td.conf{color:#16a34a;font-weight:600}
+
+/* ── 错误提示 ── */
+.error{display:none;padding:10px 14px;background:#fef2f2;color:#dc2626;border-radius:8px;margin-top:10px}
+.error.show{display:block}
+
+/* ── 质量缺陷卡片 ── */
+.defect-section{margin-top:18px}
+.defect-section h3{font-size:0.95em;color:#1e293b;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.defect-card{background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.08);padding:12px 14px;margin-bottom:10px}
+.defect-card h4{font-size:0.85em;margin-bottom:6px;display:flex;align-items:center;gap:6px}
+.defect-card.q-fail-card h4{color:#dc2626}
+.defect-card.q-pass-card h4{color:#16a34a}
+.defect-card h4 .stats{font-size:0.75em;color:#94a3b8;font-weight:400;margin-left:auto;gap:4px;padding:0;background:none}
+.defect-reason{font-size:0.8em;color:#64748b;margin-bottom:8px;line-height:1.5}
+.defect-imgs{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start}
+.defect-imgs figure{margin:0;text-align:center;background:#f8fafc;padding:4px;border-radius:6px}
+.defect-imgs img{min-height:30px;max-height:80px;height:auto;max-width:200px;border:1px solid #e2e8f0;border-radius:4px;object-fit:contain;display:block}
+.defect-imgs figure.wide img{max-height:180px;max-width:100%}
+.defect-imgs figcaption{font-size:0.7em;color:#94a3b8;margin-top:2px}

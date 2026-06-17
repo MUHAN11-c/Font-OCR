@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PaddleOCR 文字检测</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<!-- ═══════════ 页头 ═══════════ -->
+<div class="header">
+  <h1>PaddleOCR 文字检测</h1>
+  <p>PP-OCRv6 | 拖拽图片即检测 | <span id="devBadge">...</span></p>
+</div>
+
+<!-- ═══════════ 主内容 ═══════════ -->
+<div class="container">
+
+  <!-- ═══ 左侧参数面板 ═══ -->
+  <div class="sidebar">
+    <h3>⚙️ 检测参数</h3>
+    <div class="params" id="paramsPanel">
+      <label><span class="lbl-row"><span>置信度阈值</span><span class="val" id="recVal">0.80</span></span><input type="range" id="recMin" min="0" max="1" step="0.01" value="0.80"></label>
+      <label><span class="lbl-row"><span>清晰度阈值</span><span class="val" id="blurVal">0.40</span></span><input type="range" id="blurMin" min="0" max="1" step="0.05" value="0.40"></label>
+      <label><span class="lbl-row"><span>连续性阈值</span><span class="val" id="continuityVal">0.30</span></span><input type="range" id="continuityMin" min="0" max="1" step="0.05" value="0.30"></label>
+      <label><span class="lbl-row"><span>歪斜最大角度</span><span class="val" id="skewVal">3.0°</span></span><input type="range" id="skewMax" min="0" max="10" step="0.5" value="3.0"></label>
+      <label><span class="lbl-row"><span>重影密度阈值</span><span class="val" id="ghostingVal">2.8</span></span><input type="range" id="ghostingMax" min="1" max="5" step="0.1" value="2.8"></label>
+    </div>
+    <small style="color:#94a3b8;font-size:0.7em">调节后自动生效，下次检测时应用</small>
+  </div>
+
+  <!-- ═══ 右侧主内容 ═══ -->
+  <div class="main">
+
+  <!-- ── 拖拽上传区 ── -->
+  <div class="dropzone" id="dropzone">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+      <polyline points="17 8 12 3 7 8"/>
+      <line x1="12" y1="3" x2="12" y2="15"/>
+    </svg>
+    <p>拖拽图片到此处，或</p>
+    <label class="btn" for="fileInput">选择文件</label>
+    <input type="file" id="fileInput" accept="image/*">
+  </div>
+
+  <!-- ── 加载动画 ── -->
+  <div class="spinner" id="spinner">
+    <div class="ring"></div>
+    <p>正在检测...</p>
+  </div>
+
+  <!-- ── 错误提示 ── -->
+  <div class="error" id="error"></div>
+
+  <!-- ── 检测结果 ── -->
+  <div class="result" id="result">
+    <div class="result-header">
+      <h2>检测结果</h2>
+      <span class="badge" id="countBadge"></span>
+    </div>
+
+    <!-- ── 统计条 ── -->
+    <div class="stats" id="statsBar" style="display:none">
+      <span>共 <b id="statTotal">0</b> 项</span>
+      <span class="ok">✅ 合格 <b id="statPass">0</b></span>
+      <span class="ng">❌ 不合格 <b id="statFail">0</b></span>
+    </div>
+
+    <!-- 原图 vs 标注图对比 -->
+    <div class="image-panel">
+      <div><h3>📸 原图</h3><img id="origImg" alt="original"></div>
+      <div><h3>🔤 OCR文字对比</h3><img id="ocrOverlayImg" alt="ocr overlay"></div>
+      <div class="wide"><h3>✅ 检测标注（双面板）</h3><img id="annotImg" alt="annotated"></div>
+    </div>
+
+    <!-- 识别文本列表（可折叠） -->
+    <div class="texts">
+      <h3 class="toggle-hd" onclick="toggleSection('textTableWrap')">
+        识别文本 <span class="toggle-arrow" id="textTableArrow">▼</span>
+      </h3>
+      <div class="table-wrap" id="textTableWrap">
+        <table>
+          <thead>
+            <tr><th><input type="checkbox" id="checkAll" checked onchange="toggleAll(this)" title="全选/取消"></th><th>#</th><th>文本</th><th>识别率</th><th>清晰度</th><th>断裂/孔洞</th><th>歪斜</th><th>重影</th></tr>
+          </thead>
+          <tbody id="textTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 质量缺陷分析 ── -->
+  <div class="defect-section" id="defectSection" style="display:none">
+    <h3>🔍 质量分析
+      <span style="color:#94a3b8;font-weight:400;font-size:0.85em">（<b id="defectTotal">0</b>项不合格）</span>
+      <label style="margin-left:auto;font-size:0.75em;cursor:pointer;color:#64748b;user-select:none">
+        <input type="checkbox" id="showFailOnly" checked onchange="toggleQualityView()"> 仅不合格
+      </label>
+    </h3>
+    <div id="defectCards"></div>
+  </div>
+
+  </div><!-- .main -->
+</div><!-- .container -->
+
+<!-- ═══════════ JavaScript（ES Module） ═══════════ -->
+<script type="module" src="/static/js/main.js"></script>
+
+</body>
+</html>

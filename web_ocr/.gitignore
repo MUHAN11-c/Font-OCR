@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+runtime_params.json
+*.log
+.env
+output/
+.vscode/
+*.png
