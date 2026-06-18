@@ -4,7 +4,9 @@ char_locator.py — 字符级定位与可视化模块
 
 调用者：app.py
   - get_word_boxes(page_result)              → (word_boxes, text_word) | (None, None)
-  - draw_char_boxes(img, word_boxes, words)  → str  base64 JPEG 标注图
+  - split_word_to_chars(binary, text)       → list 垂直投影拆分为单字符位置
+  - draw_ocr_overlay(img, polys, txts)      → str  base64 JPEG OCR文字对比图（行级文字+随机色检测框）
+  - render_ocr_template(img_shape, polys, txts) → np.ndarray BGR OCR模板图（白底黑字）
 
 功能：
   1. 从 PaddleOCR page.json['res'] 提取 text_word_boxes（逐词框坐标）
@@ -20,7 +22,11 @@ char_locator.py — 字符级定位与可视化模块
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
-import io, base64
+import io, base64, random
+
+# PaddleOCR 官方字符渲染工具
+from paddlex.inference.pipelines.ocr.result import draw_box_txt_fine
+from paddlex.utils.fonts import SIMFANG_FONT
 
 
 def split_word_to_chars(binary_region: np.ndarray, word_text: str) -> list:
@@ -117,6 +123,108 @@ def split_word_to_chars(binary_region: np.ndarray, word_text: str) -> list:
     return [(s, e, word_text[i]) for i, (s, e) in enumerate(segs)]
 
 
+def build_char_regions(binary, word_boxes, text):
+    h, w = binary.shape
+    regions = []
+    if not word_boxes or not text:
+        return regions
+
+    if isinstance(word_boxes, list) and len(word_boxes) > 0:
+        first = word_boxes[0]
+        if isinstance(first, (int, float)):
+            flat_boxes = [word_boxes]
+            flat_words = [str(text)]
+        elif isinstance(first, list) and len(first) == 4 and isinstance(first[0], (int, float)):
+            flat_boxes = word_boxes
+            flat_words = text if isinstance(text, list) else [text]
+        elif isinstance(first, list) and isinstance(first[0], list):
+            flat_boxes = []
+            flat_words = []
+            words_list = text if isinstance(text, list) else [[text]]
+            for wb_list, w_list in zip(word_boxes, words_list):
+                if not isinstance(w_list, list):
+                    w_list = [w_list]
+                for wb, w in zip(wb_list, w_list):
+                    flat_boxes.append(wb)
+                    flat_words.append(str(w))
+        else:
+            return regions
+    else:
+        return regions
+
+    for wb, word in zip(flat_boxes, flat_words):
+        x1, y1 = max(0, int(wb[0])), max(0, int(wb[1]))
+        x2 = min(w, int(wb[2]))
+        y2 = min(h, int(wb[3]))
+        bw = x2 - x1
+        n = len(word)
+        if bw < 3 or n == 0:
+            continue
+
+        if n == 1:
+            # 单字词（CJK/标点）：词框 = 字符位置
+            cx1, cx2 = x1, x2
+            gap_px = 0
+            if regions:
+                prev_end = regions[-1][1]
+                gx1, gx2 = max(0, prev_end), min(w, cx1)
+                if gx2 > gx1:
+                    gap_px = np.count_nonzero(binary[:, gx1:gx2])
+            regions.append((cx1, cx2, word, gap_px > 40))
+        else:
+            # 多字词：按字符数比例均分，再用二值投影微调切分点
+            for i, ch in enumerate(word):
+                cx1 = x1 + int(bw * i / n)
+                cx2 = x1 + int(bw * (i + 1) / n) if i < n - 1 else x2
+                # 在均分点 ±char_w/4 范围找二值投影谷底微调
+                if i < n - 1 and cx2 - cx1 > 4:
+                    char_w = bw / n
+                    sr = max(1, int(char_w / 4))
+                    best_x = cx2
+                    best_val = np.count_nonzero(binary[y1:y2, cx2-1:cx2+2])
+                    for sx in range(max(cx1+2, cx2-sr), min(x2-2, cx2+sr)):
+                        v = np.count_nonzero(binary[y1:y2, sx-1:sx+2])
+                        if v < best_val:
+                            best_val = v
+                            best_x = sx
+                    if best_val < np.count_nonzero(binary[y1:y2, cx2-2:cx2+3]) * 0.5:
+                        cx2 = best_x
+                gap_px = 0
+                if regions:
+                    prev_end = regions[-1][1]
+                    gx1, gx2 = max(0, prev_end), min(w, cx1)
+                    if gx2 > gx1:
+                        gap_px = np.count_nonzero(binary[:, gx1:gx2])
+                regions.append((max(0, cx1), min(w, cx2), ch, gap_px > 40))
+    return regions
+
+
+def build_char_regions_from_ocr(char_polys_line: list, text: str,
+                                 offset_x: int = 0, offset_y: int = 0) -> list:
+    """
+    将 OCR 原生单字符多边形转为逐字符区域列表。
+
+    char_polys_line: 单行的字符多边形 [[[x1,y1],[x2,y2],[x3,y3],[x4,y4]], ...]
+    text:           对应行的 OCR 识别文本
+    offset_x/y:     转为 ROI 内坐标的偏移量
+
+    返回: [(x1, x2, ch, gap_contaminated), ...]
+    """
+    if not char_polys_line:
+        return []
+    regions = []
+    for j, cp in enumerate(char_polys_line):
+        try:
+            poly = np.array(cp)
+            cx1 = int(poly[:, 0].min()) - offset_x
+            cx2 = int(poly[:, 0].max()) - offset_x
+            ch = text[j] if j < len(text) else '?'
+            regions.append((cx1, cx2, ch, False))
+        except Exception:
+            continue
+    return regions
+
+
 def get_word_boxes(page_result: dict) -> tuple:
     """
     从 PaddleOCR page.json['res'] 提取逐词框坐标和词文本
@@ -145,88 +253,101 @@ def _pil_to_b64(img: Image.Image) -> str:
     return f"data:image/jpeg;base64,{base64.b64encode(buf.getvalue()).decode()}"
 
 
-def draw_ocr_overlay(img: np.ndarray, polys: list, txts: list) -> str:
-    """
-    用 OCR 识别的文字在检测框位置渲染重建图（白底黑字，无框）。
-
-    使用 DejaVu Sans Mono 字体（无衬线等宽，接近激光打标风格），
-    位置基于 PaddleOCR 检测多边形。
-
-    参数:
-        img:   BGR 图像
-        polys: 检测框多边形 [[[x1,y1],[x2,y2],[x3,y3],[x4,y4]], ...]
-        txts:  对应文字列表
-
-    返回:
-        base64 JPEG
-    """
+def draw_ocr_overlay(img: np.ndarray, polys: list, txts: list,
+                    char_polys: list = None,
+                    char_words: list = None) -> str:
     h, w = img.shape[:2]
     canvas = Image.new('RGB', (w, h), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
 
-    # 字体：优先 DejaVu Sans Mono（等宽无衬线，接近激光打标），
-    #      缺失 CJK 时回退 NotoSansCJK
     try:
         font_path = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf'
         font_cjk = '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'
     except Exception:
         font_path = font_cjk = None
 
-    for poly, txt in zip(polys, txts):
-        if not txt or not txt.strip():
-            continue
-        try:
-            poly_arr = np.array(poly)
-            xs, ys = poly_arr[:, 0], poly_arr[:, 1]
-            x1, y1 = int(np.min(xs)), int(np.min(ys))
-            x2, y2 = int(np.max(xs)), int(np.max(ys))
-            box_w, box_h = x2 - x1, y2 - y1
-
-            if box_w <= 2 or box_h <= 2:
+    # ── 模式一：有单字符数据 → 官方 draw_box_txt_fine 渲染 ──
+    if char_polys and char_words:
+        COLORS_BGR = [(50,50,220),(50,160,50),(220,100,50),(0,130,200),
+                      (180,50,160),(160,160,0),(40,80,200),(200,40,80)]
+        # 累计画布，bitwise_and 叠加每个字符的文字
+        vis_acc = np.ones((h, w, 3), dtype=np.uint8) * 255
+        vis_boxes = np.ones((h, w, 3), dtype=np.uint8) * 255  # 框单独画，避免被and覆盖
+        for line_idx in range(len(char_polys)):
+            cp_line = char_polys[line_idx]
+            cw_line = char_words[line_idx] if line_idx < len(char_words) else None
+            if not cp_line or not cw_line:
                 continue
-
-            # 检测文字是否含中文
-            has_cjk = any('一' <= c <= '鿿' or '぀' <= c <= 'ヿ'
-                         for c in txt)
-            fp = font_cjk if has_cjk and font_cjk else font_path
-
-            # 字号自适应
-            font_size = max(8, int(box_h * 0.8))
-            try:
-                font = ImageFont.truetype(fp, font_size)
-            except Exception:
-                font = ImageFont.load_default()
-
-            bbox = draw.textbbox((0, 0), txt, font=font)
-            text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-
-            if text_w == 0:
-                continue
-
-            # 若文字比框宽，缩小字号
-            if text_w > box_w and font_size > 8:
-                scale = box_w / max(1, text_w)
-                new_size = max(8, int(font_size * scale * 0.9))
+            color = COLORS_BGR[line_idx % len(COLORS_BGR)]
+            for j, cp in enumerate(cp_line):
                 try:
-                    font = ImageFont.truetype(fp, new_size)
-                    bbox = draw.textbbox((0, 0), txt, font=font)
-                    text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+                    cp_arr = np.array(cp, dtype=np.int32)
+                    cxs = cp_arr[:, 0]; cys = cp_arr[:, 1]
+                    if np.max(cxs) - np.min(cxs) < 2 or np.max(cys) - np.min(cys) < 2:
+                        continue
+                    # 官方方法：透视变换将文字贴合四边形
+                    word = cw_line[j] if j < len(cw_line) else ''
+                    if word:
+                        char_img = draw_box_txt_fine(
+                            (w, h), cp_arr, word, SIMFANG_FONT.path)
+                        vis_acc = cv2.bitwise_and(vis_acc, char_img)
+                    # 在框图层画四边形边框
+                    pts = cp_arr.reshape((-1, 1, 2))
+                    cv2.polylines(vis_boxes, [pts], True, color, 2)
                 except Exception:
-                    pass
+                    continue
+        # 合并文字层和框层
+        vis_np = cv2.bitwise_and(vis_acc, vis_boxes)
+        vis_rgb = cv2.cvtColor(vis_np, cv2.COLOR_BGR2RGB)
+        canvas = Image.fromarray(vis_rgb)
+    else:
+        # ── 模式二：无单字符数据 → 行级文字 + 行框（回退） ──
+        for line_idx, (poly, txt) in enumerate(zip(polys, txts)):
+            if not txt or not txt.strip():
+                continue
+            try:
+                poly_arr = np.array(poly)
+                xs, ys = poly_arr[:, 0], poly_arr[:, 1]
+                x1, y1 = int(np.min(xs)), int(np.min(ys))
+                x2, y2 = int(np.max(xs)), int(np.max(ys))
+                box_w, box_h = x2 - x1, y2 - y1
+                if box_w <= 2 or box_h <= 2:
+                    continue
 
-            # 左对齐，垂直居中
-            tx = x1 + 1
-            ty = y1 + (box_h - text_h) // 2 - bbox[1]
-            draw.text((tx, ty), txt, fill=(0, 0, 0), font=font)
+                has_cjk = any('一' <= c <= '鿿' for c in txt)
+                fp = font_cjk if has_cjk and font_cjk else font_path
 
-            # 绘制检测框（灰色虚线边框）
-            draw.rectangle([(x1, y1), (x2, y2)], outline=(180, 180, 180), width=1)
-        except Exception:
-            continue
+                font_size = max(8, int(box_h * 0.8))
+                try:
+                    font = ImageFont.truetype(fp, font_size)
+                except Exception:
+                    font = ImageFont.load_default()
+
+                bbox = draw.textbbox((0, 0), txt, font=font)
+                text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+                if text_w == 0:
+                    continue
+                if text_w > box_w and font_size > 8:
+                    scale = box_w / max(1, text_w)
+                    new_size = max(8, int(font_size * scale * 0.9))
+                    try:
+                        font = ImageFont.truetype(fp, new_size)
+                        bbox = draw.textbbox((0, 0), txt, font=font)
+                        text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+                    except Exception:
+                        pass
+
+                tx = x1 + 1
+                ty = y1 + (box_h - text_h) // 2 - bbox[1]
+                draw.text((tx, ty), txt, fill=(0, 0, 0), font=font)
+
+                rand_color = (random.randint(30, 220), random.randint(30, 220), random.randint(30, 220))
+                draw.rectangle([(x1, y1), (x2, y2)], outline=rand_color, width=1)
+            except Exception:
+                continue
 
     template_rgb = np.array(canvas)
     template_bgr = cv2.cvtColor(template_rgb, cv2.COLOR_RGB2BGR)
-    # 转 base64
     image_rgb = cv2.cvtColor(template_bgr, cv2.COLOR_BGR2RGB)
     pil_img = Image.fromarray(image_rgb)
     return _pil_to_b64(pil_img)
@@ -299,95 +420,75 @@ def render_ocr_template(img_shape: tuple, polys: list,
     return template_bgr
 
 
-def draw_word_box_overlay(img, word_boxes, words, polys=None, txts=None):
-    """OCR模板图：行级文字 + word_box灰色边框。文字与draw_ocr_overlay完全一致。"""
-    import io
-    h, w = img.shape[:2]
-    # 行级文字渲染
-    if polys and txts:
-        line_b64 = draw_ocr_overlay(img, polys, txts)
-    else:
-        line_b64 = draw_ocr_overlay(img, [[[0,0],[w,0],[w,h],[0,h]]], [''])
-    # 叠加word_box边框
-    b64_data = line_b64.split(',', 1)[1]
-    pil_img = Image.open(io.BytesIO(base64.b64decode(b64_data))).convert('RGB')
-    d = ImageDraw.Draw(pil_img)
-    for wb in word_boxes:
-        try:
-            wx1, wy1, wx2, wy2 = int(wb[0]), int(wb[1]), int(wb[2]), int(wb[3])
-            if wx2 - wx1 > 2 and wy2 - wy1 > 2:
-                d.rectangle([(wx1, wy1), (wx2, wy2)], outline=(180, 180, 180), width=1)
-        except: pass
-    return _pil_to_b64(pil_img)
-
-def _find_polygon_height(polys, y1, y2):
-    """找包含该 y 范围的检测多边形高度"""
-    for poly in polys:
-        py = np.array(poly)[:, 1]
-        p_min, p_max = int(py.min()), int(py.max())
-        if p_min <= y1 <= p_max or p_min <= y2 <= p_max:
-            return p_max - p_min
-    return y2 - y1
-
-
-def draw_char_boxes(img: np.ndarray, word_boxes: list, words: list) -> str:
+def draw_char_annotated(img: np.ndarray, char_polys: list,
+                        char_words: list) -> Image.Image:
     """
-    在图像上绘制逐词框 + OCR 识别文字，直观显示映射效果
+    PaddleOCR 官方风格字符级双面板标注图。
 
-    参数:
-        img: BGR 图像 (H, W, 3)
-        word_boxes: list[list[list[int]]]  每个文本行的 [[x1,y1,x2,y2], ...]
-        words: list[list[str]]  每个文本行的词/字符列表（PaddleOCR text_word）
+    左面板：原图 + 逐字符四边形半透明填充
+    右面板：白底 + draw_box_txt_fine 透视变换文字 + 四边形边框
 
-    返回:
-        base64 JPEG 标注图
+    与 draw_annotated (行级) 保持一致的视觉风格。
     """
+    from PIL import Image, ImageDraw
+    import random as _random
+
     h, w = img.shape[:2]
     image_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    pil_img = Image.fromarray(image_rgb)
-    draw = ImageDraw.Draw(pil_img)
+    original = Image.fromarray(image_rgb)
+    img_left = Image.fromarray(image_rgb)
+    img_right = np.ones((h, w, 3), dtype=np.uint8) * 255
+    _random.seed(0)
+    draw_left = ImageDraw.Draw(img_left)
 
-    # 加载 CJK 字体（支持中文标注）
-    try:
-        font = ImageFont.truetype(
-            '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-            max(8, h // 45))
-    except Exception:
-        try:
-            font = ImageFont.truetype(
-                '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-                max(10, h // 40))
-        except Exception:
-            font = ImageFont.load_default()
-
-    colors = [
-        (255, 50, 50), (50, 180, 50), (50, 120, 255),
-        (200, 150, 0), (180, 50, 180), (0, 180, 180),
-        (200, 100, 50), (100, 50, 200), (50, 200, 100),
-        (200, 200, 50), (150, 100, 100), (100, 150, 100),
+    # 每行一个色系，逐词同系不同色
+    LINE_COLORS = [
+        [(220,50,50),(240,100,80),(200,30,30),(250,130,100),(180,20,20)],
+        [(50,160,50),(80,200,80),(30,130,30),(100,220,100),(20,120,20)],
+        [(50,100,220),(80,140,250),(30,70,200),(100,160,255),(20,60,180)],
+        [(200,130,0),(240,170,50),(170,100,0),(250,190,80),(160,90,0)],
+        [(160,50,180),(200,80,210),(130,30,150),(220,100,230),(120,20,140)],
+        [(0,160,160),(40,200,200),(0,130,130),(60,220,220),(0,120,120)],
     ]
 
-    for line_idx, (boxes, line_words) in enumerate(zip(word_boxes, words)):
-        color = colors[line_idx % len(colors)]
-        for wi, box in enumerate(boxes):
-            x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
-            # 画边框
-            draw.rectangle([(x1, y1), (x2, y2)], outline=color, width=2)
-            # 标注 OCR 识别文字（参与模板对比的文字）
-            word = line_words[wi] if wi < len(line_words) else ''
-            if word and word.strip():
-                tx = x1
-                ty = y2 + 1  # 框下方
-                # 半透明背景标签
-                tw = draw.textlength(word, font=font)
-                draw.rectangle([(tx, ty), (tx + tw + 4, ty + 14)],
-                               fill=(*color, 200) if len(color) == 3 else color)
-                draw.text((tx + 2, ty), word, fill=(255, 255, 255), font=font)
+    for line_idx in range(len(char_polys)):
+        cp_line = char_polys[line_idx]
+        cw_line = char_words[line_idx] if line_idx < len(char_words) else None
+        if not cp_line or not cw_line:
+            continue
+        palette = LINE_COLORS[line_idx % len(LINE_COLORS)]
 
-        # 行号标注
-        if boxes:
-            first = boxes[0]
-            draw.text((int(first[0]), int(first[1]) - 16),
-                       f'L{line_idx+1}', fill=color, font=font)
+        for j, cp in enumerate(cp_line):
+            try:
+                cp_arr = np.array(cp, dtype=np.int32)
+                cxs = cp_arr[:, 0]; cys = cp_arr[:, 1]
+                if np.max(cxs) - np.min(cxs) < 2 or np.max(cys) - np.min(cys) < 2:
+                    continue
 
-    return _pil_to_b64(pil_img)
+                color = palette[j % len(palette)]
+                color_bgr = (color[2], color[1], color[0])  # RGB→BGR
+
+                # 左面板：四边形填充 + 细边框（小块也能看清）
+                pts = [(int(x), int(y)) for x, y in cp_arr.tolist()]
+                draw_left.polygon(pts, fill=color, outline=(
+                    max(0, color[0]-60), max(0, color[1]-60), max(0, color[2]-60)))
+
+                # 右面板：官方 draw_box_txt_fine + 四边形边框
+                word = cw_line[j] if j < len(cw_line) else ''
+                if word:
+                    img_right_text = draw_box_txt_fine(
+                        (w, h), cp_arr, word, SIMFANG_FONT.path)
+                    pts_cv = cp_arr.reshape((-1, 1, 2))
+                    cv2.polylines(img_right_text, [pts_cv], True, color_bgr, 1)
+                    img_right = cv2.bitwise_and(img_right, img_right_text)
+            except Exception:
+                continue
+
+    # 左面板半透明叠加
+    img_left = Image.blend(original, img_left, 0.5)
+    # 双面板拼合
+    img_show = Image.new("RGB", (w * 2, h), (255, 255, 255))
+    img_show.paste(img_left, (0, 0, w, h))
+    img_show.paste(Image.fromarray(img_right), (w, 0, w * 2, h))
+    return img_show
+

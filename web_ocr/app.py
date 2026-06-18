@@ -5,23 +5,18 @@ app.py — 镭雕字符质量检测系统 · FastAPI 路由层
 架构：
   index.html (前端) → app.py (路由分发)
                          ├─ ocr_engine.py      PaddleOCR 引擎单例
-                         ├─ quality.py         模糊/断字/不全 + 缺陷标注图
-                         ├─ char_locator.py    逐词框提取 + 字符映射可视化
-                         ├─ template_matcher.py 标准字体渲染 → 像素差分
-                         ├─ burr_detector.py    连通域分析 → 毛刺验证
-                         └─ config.py           全局阈值集中管理
+                         ├─ quality.py         模糊检测 + 统一预处理 + 过程图
+                         ├─ char_locator.py    逐词框提取 + OCR 文字对比图
+                         ├─ stroke_analyzer.py  笔画质量 6 维度（continuity/skew/ghosting/uniformity/coverage/offset）
+                         ├─ burr_detector.py   连通域毛刺检测
+                         └─ config.py          全局阈值集中管理
 
 POST /detect 数据流（5 阶段）：
   1. 图片解码       cv2.imdecode → BGR 图像
   2. OCR 检测        PaddleOCR predict() → rec_boxes/polys/texts/scores
-  3. 质量分析        逐文字框 5 维度评分（blur/broken/incomplete/template/burr）
+  3. 质量分析        逐文字框 7 维度评分（blur + 6笔画 + burr）
   4. 标注图生成      PaddleOCR 双面板 + 字符映射图
-  5. JSON 序列化     → {results, quality_visuals, annotated, char_boxes_image}
-
-Async 设计（依据 FastAPI 官方文档）：
-  PaddleOCR / OpenCV 均不支持 await，因此 /detect 和 / 使用 def（非 async），
-  FastAPI 自动将整个端点放进外部线程池，避免阻塞 event loop。
-  参考：https://fastapi.tiangolo.com/async/
+  5. JSON 序列化     → {results, quality_visuals, annotated, ...}
 
 启动：
   python3 app.py           # uvicorn reload 自动生效
@@ -36,13 +31,12 @@ from PIL import Image
 
 from config import (
     REC_SCORE_MIN, QUALITY_BLUR_MIN,
-    STROKE_CONTINUITY_MIN, STROKE_COVERAGE_MIN,
+    STROKE_UNIFORMITY_MIN, STROKE_CONTINUITY_MIN, STROKE_COVERAGE_MIN,
     STROKE_SKEW_MAX_DEG, STROKE_GHOSTING_DENSITY_MAX, STROKE_OFFSET_RATIO_MAX,
 )
 from ocr_engine import get_ocr, draw_annotated, pil_to_b64
-from quality import analyze_blur, gen_quality_visuals, preprocess_roi
-from char_locator import get_word_boxes, draw_ocr_overlay, render_ocr_template, draw_word_box_overlay
-from stroke_analyzer import analyze_stroke_quality
+from char_locator import get_word_boxes, draw_ocr_overlay, render_ocr_template, draw_char_annotated
+from orchestrator import run_inspection
 
 app = FastAPI()
 
@@ -96,16 +90,6 @@ def _save_params():
         json.dump(_runtime_params, f)
 
 _runtime_params = _load_params()
-
-
-def _flatten_word_boxes(wb_list, tw_list):
-    """展开嵌套 word_boxes 为扁平列表"""
-    flat_wb, flat_tw = [], []
-    for wb_line, tw_line in zip(wb_list, tw_list):
-        for wb, tw in zip(wb_line, tw_line):
-            flat_wb.append(wb)
-            flat_tw.append(tw)
-    return flat_wb, flat_tw
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -260,141 +244,51 @@ def detect(image: UploadFile = File(...)):
 
             # 提取逐词框坐标 + 词文本（供 template_matcher / burr_detector 使用）
             word_boxes_all, text_word_all = get_word_boxes(data)
+            # 提取 OCR 原生单字符四边形坐标（PaddleOCR 3.x text_word_region）
+            char_polys_all = page.get('text_word_region', [])
             break
 
         # 提取逐词框（字符级位置，供模板渲染和笔画分析使用）
         wb_for_results = []
         words_for_draw = []
+        char_polys_for_results = []
         if word_boxes_all:
             wb_for_results = [word_boxes_all[idx] for idx in range(len(word_boxes_all))
                               if idx < len(scores) and scores[idx] >= rec_min]
             words_for_draw = [text_word_all[idx] for idx in range(len(text_word_all))
                               if idx < len(scores) and scores[idx] >= rec_min]
+        if char_polys_all:
+            char_polys_for_results = [char_polys_all[idx] for idx in range(len(char_polys_all))
+                                      if idx < len(scores) and scores[idx] >= rec_min]
 
         # OCR 模板图：用 PaddleOCR 原版渲染（与检测标注右半边一致）
         ocr_overlay_b64 = ""
         ocr_template = None  # numpy BGR，白底黑字，与 pre_img 同尺寸
         if vis_polys and vis_txts:
-            ocr_overlay_b64 = draw_ocr_overlay(pre_img, vis_polys, vis_txts)
-            # OCR 逐字框选对比图：CJK 逐字 + 英文整词
-            if wb_for_results and words_for_draw:
-                flat_wb, flat_tw = _flatten_word_boxes(wb_for_results, words_for_draw)
-                ocr_overlay_b64 = draw_word_box_overlay(pre_img, flat_wb, flat_tw, vis_polys, vis_txts) if flat_wb else ocr_overlay_b64
+            ocr_overlay_b64 = draw_ocr_overlay(pre_img, vis_polys, vis_txts, char_polys_for_results, words_for_draw)
             ocr_template = render_ocr_template(pre_img.shape, vis_polys, vis_txts) if vis_polys else None
 
-        # ═══════════════════════════════════════════════════════
-        # Stage 3: 4 维质量分析（逐文字框串行）
-        # ─────────────────────────────────────────
-        # 每个文字框独立分析，4 个维度：
-        #   blur         — Laplacian 边缘方差（全局成像质量）
-        #   uniformity   — 骨架距离变换 → 宽度偏差（毛刺=粗,断裂=细）
-        #   continuity   — 骨架连通域分析 → 组件数异常（笔画断裂）
-        #   completeness — 自参照模板 XOR 差分（像素级多余/缺失）
-        #
-        # 判定规则：score >= threshold → PASS，否则 FAIL
-        # ═══════════════════════════════════════════════════════
-        blur_min = _runtime_params['blur_min']
-        continuity_min = _runtime_params.get('continuity_min', STROKE_CONTINUITY_MIN)
-        coverage_min = _runtime_params.get('coverage_min', STROKE_COVERAGE_MIN)
-        skew_max = _runtime_params.get('skew_max', STROKE_SKEW_MAX_DEG)
-        ghosting_max = _runtime_params.get('ghosting_max', STROKE_GHOSTING_DENSITY_MAX)
-        offset_max = _runtime_params.get('offset_max', STROKE_OFFSET_RATIO_MAX)
-        quality_visuals = []
+        # Stage 3+4: 质量分析 + 过程图生成（委托 orchestrator）
+        inspection = run_inspection(
+            pre_img, gray, results, ocr_template,
+            wb_for_results, words_for_draw, char_polys_for_results, _runtime_params)
+        pass_count = inspection['pass_count']
+        fail_count = inspection['fail_count']
+        quality_visuals = inspection['quality_visuals']
+        char_qualities = inspection.get('char_qualities', [])
 
-        for idx, r in enumerate(results):
-            # 维度 1：清晰度（保留 quality.py）
-            blur = analyze_blur(gray, r)
-
-            # 预处理：统一 CLAHE+Otsu，避免各模块重复
-            pre_result = preprocess_roi(pre_img, r, margin=4)
-            if pre_result is None:
-                # 无法预处理 → 跳过笔画分析，仅保留 blur
-                r['quality'] = {
-                    'blur': blur, 'blur_pass': bool(blur >= blur_min),
-                    'uniformity_score': 1.0, 'uniformity_pass': True,
-                    'continuity_score': 1.0, 'continuity_pass': True,
-                    'coverage_score': 1.0, 'coverage_pass': True,
-                    'detail': '无法裁剪文字区域',
-                    'median_stroke_width': 0,
-                    'coverage_map': '', 'uniformity_heatmap': '', 'continuity_map': '',
-                }
-                fail_count += 1
-                continue
-
-            roi_rgb, roi_gray_tight, roi_bin, (tx1, ty1) = pre_result
-
-            # 从 OCR 模板图中裁剪同位置 ROI（与 actual_binary 坐标对齐）
-            template_roi = None
-            if ocr_template is not None:
-                x1_r, y1_r = r['x'], r['y']
-                x2_r = min(ocr_template.shape[1], x1_r + r['w'])
-                y2_r = min(ocr_template.shape[0], y1_r + r['h'])
-                if x2_r > x1_r and y2_r > y1_r:
-                    # 先按原始框裁剪，再与 actual_binary 同区域裁剪
-                    template_full = ocr_template[y1_r:y2_r, x1_r:x2_r]
-                    bh, bw = roi_bin.shape
-                    template_roi = template_full[ty1:ty1+bh, tx1:tx1+bw]
-
-            # 转换 word_boxes 为 ROI 内坐标（供逐字符分析和过程图使用）
-            wb_global = wb_for_results[idx] if wb_for_results and idx < len(wb_for_results) else None
-            words_line = words_for_draw[idx] if words_for_draw and idx < len(words_for_draw) else None
-            wb_roi = None
-            if wb_global:
-                wb_roi = [[int(b[0]) - r['x'], int(b[1]) - r['y'],
-                           int(b[2]) - r['x'], int(b[3]) - r['y']]
-                          for b in wb_global]
-
-            # 维度 2-4：笔画质量分析（逐字符拆分对比）
-            stroke = analyze_stroke_quality(roi_bin, template_roi, wb_roi,
-                                             r['text'])
-
-            # 组装质量数据（4 维度：blur + continuity + skew + ghosting）
-            # continuity 使用 OCR 字符身份做上下文感知判断
-            r['quality'] = {
-                'blur': blur,
-                'continuity_score': stroke['continuity_score'],
-                'skew_score': stroke['skew_score'],
-                'ghosting_score': stroke['ghosting_score'],
-                # 判定
-                'blur_pass': bool(blur >= blur_min),
-                'continuity_pass': bool(stroke['continuity_score'] >= continuity_min),
-                'skew_pass': bool(stroke.get('angle_deg', 0) <= skew_max),
-                'ghosting_pass': bool(stroke.get('edge_density', 0) <= ghosting_max),
-                # 详情
-                'detail': stroke['detail'],
-                'angle_deg': stroke.get('angle_deg', 0),
-                'edge_density': stroke.get('edge_density', 0),
-                # 过程图
-                'continuity_map': stroke.get('continuity_map', ''),
-            }
-            all_pass = (r['quality']['blur_pass'] and
-                        r['quality']['continuity_pass'] and
-                        r['quality']['skew_pass'] and
-                        r['quality']['ghosting_pass'])
-            if all_pass:
-                pass_count += 1
-            else:
-                fail_count += 1
-
-            # ═══════════════════════════════════════════════════
-            # Stage 4: 过程图生成（复用 Stage 3 的 wb_roi）
-            # ═══════════════════════════════════════════════════
-            # 传入 preprocess_roi 的裁剪结果，保证原图/模板同一边界
-            visuals = gen_quality_visuals(roi_rgb, roi_gray_tight, r['quality'],
-                                          template_roi, wb_roi, words_line)
-            quality_visuals.append({
-                'index': len(quality_visuals),
-                'text': r['text'],
-                'quality': r['quality'],
-                'visuals': visuals,
-            })
-
-        # PaddleOCR 原版双面板标注图（左：检测框，右：文字标注）
+        # PaddleOCR 原版行级双面板标注图（左：检测框，右：文字标注）
         vis_b64 = ""
         if vis_polys:
             vis_b64 = pil_to_b64(draw_annotated(pre_img, vis_polys, vis_txts))
         else:
             vis_b64 = pil_to_b64(Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)))
+
+        # 官方风格字符级双面板标注图（左：字符框，右：逐字符文字）
+        char_vis_b64 = ""
+        if char_polys_for_results and words_for_draw:
+            char_vis_b64 = pil_to_b64(
+                draw_char_annotated(pre_img, char_polys_for_results, words_for_draw))
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
@@ -407,7 +301,9 @@ def detect(image: UploadFile = File(...)):
         'quality_params': dict(_runtime_params),
         'quality_visuals': quality_visuals,
         'size': [ow, oh], 'annotated': vis_b64,
-        'ocr_overlay': ocr_overlay_b64,
+        'char_annotated': char_vis_b64, 'ocr_overlay': ocr_overlay_b64,
+        'char_results': char_qualities, 'char_count': len(char_qualities),
+        'char_qualities': char_qualities,
         'time': round(time.time() - t0, 2),
     }
 

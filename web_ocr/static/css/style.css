@@ -105,8 +105,8 @@ td.conf{color:#16a34a;font-weight:600}
 .defect-card.q-pass-card h4{color:#16a34a}
 .defect-card h4 .stats{font-size:0.75em;color:#94a3b8;font-weight:400;margin-left:auto;gap:4px;padding:0;background:none}
 .defect-reason{font-size:0.8em;color:#64748b;margin-bottom:8px;line-height:1.5}
-.defect-imgs{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start}
-.defect-imgs figure{margin:0;text-align:center;background:#f8fafc;padding:4px;border-radius:6px}
-.defect-imgs img{min-height:30px;max-height:80px;height:auto;max-width:200px;border:1px solid #e2e8f0;border-radius:4px;object-fit:contain;display:block}
-.defect-imgs figure.wide img{max-height:180px;max-width:100%}
-.defect-imgs figcaption{font-size:0.7em;color:#94a3b8;margin-top:2px}
+.defect-imgs{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start}
+.defect-imgs figure{margin:0;text-align:center;background:#f8fafc;padding:6px;border-radius:8px}
+.defect-imgs img{min-height:40px;max-height:140px;height:auto;max-width:280px;border:1px solid #e2e8f0;border-radius:6px;object-fit:contain;display:block}
+.defect-imgs figure.wide img{max-height:280px;max-width:100%}
+.defect-imgs figcaption{font-size:0.75em;color:#94a3b8;margin-top:4px}

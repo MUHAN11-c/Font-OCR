@@ -92,37 +92,112 @@ export function toggleQualityView() {
   });
 }
 
+// ── 检测标注切换：字符级 / 行级 ──
+let _annotLine = '';
+let _annotChar = '';
+let _annotMode = localStorage.getItem('annotMode') || 'char';
+let _lineData = null;   // 行级 results
+let _charData = null;   // 字符级 char_results
+
+function applyAnnotMode() {
+  const img = document.getElementById('annotImg');
+  const label = document.getElementById('annotModeLabel');
+  if (_annotMode === 'char') {
+    img.src = _annotChar || _annotLine;
+    label.textContent = '字符级 ✓';
+    label.style.color = '#3b82f6';
+    if (_charData) renderCharTable(_charData);
+  } else {
+    img.src = _annotLine || _annotChar;
+    label.textContent = '行级';
+    label.style.color = '#64748b';
+    if (_lineData) renderLineTable(_lineData);
+  }
+}
+
+window._switchAnnot = function() {
+  _annotMode = _annotMode === 'char' ? 'line' : 'char';
+  localStorage.setItem('annotMode', _annotMode);
+  applyAnnotMode();
+  if (_lineData) {
+    const data = _lineData;
+    const showCount = _annotMode === 'char' && data.char_count
+      ? data.char_count + ' words' : data.count + ' texts';
+    document.getElementById('countBadge').innerHTML =
+      showCount + ' | ' + data.size[0] + '×' + data.size[1] + ' | ' +
+      '<span style="color:#16a34a">' + data.time + 's</span>';
+    if (_annotMode === 'char') {
+      document.getElementById('statsBar').style.display = 'none';
+      renderCharTable(_charData);
+      renderCharQualityCards(data.char_qualities || []);
+    } else {
+      document.getElementById('statTotal').textContent = data.count;
+      document.getElementById('statPass').textContent = data.pass_count || 0;
+      document.getElementById('statFail').textContent = data.fail_count || 0;
+      document.getElementById('statsBar').style.display = 'flex';
+      renderLineTable(data);
+      renderQualityCards(data);
+      document.getElementById('defectSection').style.display = 'block';
+    }
+  }
+};
+
 /** 渲染完整结果：标注图、统计、表格、质量卡片 */
 export function renderResults(data) {
-  // 标注图
-  document.getElementById('annotImg').src = data.annotated;
+  _annotLine = data.annotated || '';
+  _annotChar = data.char_annotated || data.annotated || '';
+  applyAnnotMode();
   if (data.ocr_overlay) {
     document.getElementById('ocrOverlayImg').src = data.ocr_overlay;
   }
 
-  // 统计徽章
+  // 统计徽章（根据模式显示行数或词数）
+  const showCount = _annotMode === 'char' && data.char_count
+    ? data.char_count + ' words'
+    : data.count + ' texts';
   document.getElementById('countBadge').innerHTML =
-    data.count + ' texts | ' +
+    showCount + ' | ' +
     data.size[0] + '×' + data.size[1] + ' | ' +
     '<span style="color:#16a34a">' + data.time + 's</span>';
 
-  // 统计条
-  document.getElementById('statTotal').textContent = data.count;
-  document.getElementById('statPass').textContent = data.pass_count || 0;
-  document.getElementById('statFail').textContent = data.fail_count || 0;
-  document.getElementById('statsBar').style.display = 'flex';
+  // 统计条（字符级不适用，隐藏）
+  if (_annotMode === 'char') {
+    document.getElementById('statsBar').style.display = 'none';
+    document.getElementById('defectSection').style.display = 'none';
+  } else {
+    document.getElementById('statTotal').textContent = data.count;
+    document.getElementById('statPass').textContent = data.pass_count || 0;
+    document.getElementById('statFail').textContent = data.fail_count || 0;
+    document.getElementById('statsBar').style.display = 'flex';
+  }
 
-  // 渲染表格
-  renderTable(data);
+  // 存储数据供电表格切换
+  _lineData = data;
+  _charData = data.char_results || null;
 
-  // 渲染质量卡片
-  renderQualityCards(data);
+  // 渲染表格（根据当前模式）
+  if (_annotMode === 'char' && _charData) {
+    renderCharTable(_charData);
+    // 字符级质量卡片
+    renderCharQualityCards(data.char_qualities || []);
+  } else {
+    renderLineTable(data);
+    // 行级质量卡片
+    renderQualityCards(data);
+    document.getElementById('defectSection').style.display = 'block';
+  }
 
   // 显示结果面板
   document.getElementById('result').style.display = 'block';
 }
 
-function renderTable(data) {
+function renderLineTable(data) {
+  // 更新表头
+  document.getElementById('tableHeadRow').innerHTML =
+    `<th><input type="checkbox" id="checkAll" checked onchange="toggleAll(this)" title="全选/取消"></th>
+     <th>#</th><th>文本</th><th>识别率</th><th>清晰度</th><th>断裂/孔洞</th><th>歪斜</th><th>重影</th>`;
+  document.getElementById('checkAll').checked = excludedSet.size === 0;
+
   let rows = '';
   data.results.forEach((r, i) => {
     const q = r.quality || {};
@@ -140,7 +215,150 @@ function renderTable(data) {
       </tr>`;
   });
   document.getElementById('textTable').innerHTML = rows;
+  document.getElementById('checkAll').checked = excludedSet.size === 0;
 }
+
+function renderCharTable(charData) {
+  // charData = char_qualities: [{char, line, quality:{cc_ok,hole_ok,gap_ok,cc,expected_cc,holes,expected_holes}, thumb, detail}, ...]
+  const results = _lineData?.results || [];
+
+  document.getElementById('tableHeadRow').innerHTML = '';
+
+  // 按行分组
+  const groups = [];
+  let curLine = -1, curGroup = null;
+  charData.forEach((c, i) => {
+    if (c.line !== curLine) {
+      curLine = c.line;
+      curGroup = { line: curLine, text: results[curLine-1]?.text || '第'+curLine+'行', items: [] };
+      groups.push(curGroup);
+    }
+    curGroup.items.push({ ...c, idx: i, q: c.quality || {}, detail: c.detail || '' });
+  });
+
+  let html = '';
+  groups.forEach(g => {
+    const badCount = g.items.filter(it => it.detail !== '正常').length;
+    const lineId = `charLine${g.line}`;
+    html += `<tr class="char-line-hd" onclick="window._toggleCharLine('${lineId}')" style="cursor:pointer;background:#f1f5f9">
+      <td colspan="6" style="font-weight:600;font-size:0.82em;padding:5px 10px">
+        <span id="${lineId}_arrow" style="font-size:0.7em">▼</span>
+        第${g.line}行 (${g.items.length}词 · ${badCount > 0 ? `<span style="color:#dc2626">${badCount}异常</span>` : '<span style="color:#16a34a">正常</span>'})
+        <span style="font-weight:400;color:#94a3b8;font-size:0.85em;margin-left:6px">${esc(g.text.substring(0, 50))}${g.text.length > 50 ? '…' : ''}</span>
+      </td></tr>`;
+
+    g.items.forEach(it => {
+      const q = it.q;
+      const allOk = q.cc_ok && q.hole_ok && q.gap_ok;
+      const ccTxt = q.cc != null ? `${q.cc}/${q.expected_cc}` : '-';
+      const holeTxt = q.holes != null ? `${q.holes}/${q.expected_holes}` : '-';
+      html += `<tr class="char-row ${lineId}_row" style="${allOk ? '' : 'background:#fef2f2'}">
+        <td style="width:20px;text-align:center;font-size:0.75em;color:#94a3b8">${it.idx + 1}</td>
+        <td style="font-weight:600;font-size:0.82em">${it.thumb ? `<img src="${it.thumb}" style="height:16px;vertical-align:middle;margin-right:3px">` : ''}${esc(it.char || it.text || '?')}</td>
+        <td style="width:50px;font-size:0.75em;color:#94a3b8">L${it.line}</td>
+        <td style="width:50px;font-size:0.75em;color:${q.cc_ok ? '#16a34a' : '#dc2626'};font-weight:${q.cc_ok ? '400' : '600'}">${ccTxt}</td>
+        <td style="width:50px;font-size:0.75em;color:${q.hole_ok ? '#16a34a' : '#dc2626'};font-weight:${q.hole_ok ? '400' : '600'}">${holeTxt}</td>
+        <td style="font-size:0.75em">${allOk ? '<span style="color:#16a34a">✅</span>' : '<span style="color:#dc2626">'+esc(it.detail)+'</span>'}</td>
+      </tr>`;
+    });
+  });
+
+  document.getElementById('textTable').innerHTML = html;
+}
+
+// 切换行展开/折叠
+let _collapsedCharLines = {};
+window._toggleCharLine = function(lineId) {
+  _collapsedCharLines[lineId] = !_collapsedCharLines[lineId];
+  const rows = document.querySelectorAll(`.${lineId}_row`);
+  const arrow = document.getElementById(lineId + '_arrow');
+  rows.forEach(r => { r.style.display = _collapsedCharLines[lineId] ? 'none' : ''; });
+  if (arrow) arrow.textContent = _collapsedCharLines[lineId] ? '▶' : '▼';
+};
+
+/** 字符级质量卡片 — 紧凑行内表格 + 仅异常筛选 */
+let _charShowAll = false;
+
+function renderCharQualityCards(charQualities) {
+  const defectSection = document.getElementById('defectSection');
+  const defectCards = document.getElementById('defectCards');
+  if (!charQualities || charQualities.length === 0) {
+    defectSection.style.display = 'none';
+    return;
+  }
+  defectSection.style.display = 'block';
+
+  const badCount = charQualities.filter(c => c.detail !== '正常').length;
+  document.getElementById('defectTotal').textContent = badCount;
+
+  const groups = {};
+  charQualities.forEach(c => {
+    const k = c.line;
+    if (!groups[k]) groups[k] = [];
+    groups[k].push(c);
+  });
+
+  let html = `<div style="font-size:0.8em;margin-bottom:8px;color:#64748b">
+    ${charQualities.length}字符 · ${badCount}异常 ·
+    <label style="cursor:pointer;color:#3b82f6;user-select:none">
+      <input type="checkbox" id="charShowAll" ${_charShowAll ? 'checked' : ''}
+             onchange="window._toggleCharView()"> 显示全部
+    </label>
+  </div>`;
+
+  for (const [line, chars] of Object.entries(groups)) {
+    const visChars = _charShowAll ? chars : chars.filter(c => c.detail !== '正常');
+    if (visChars.length === 0) continue;
+
+    html += `<div style="margin-bottom:8px">
+      <div style="font-weight:600;font-size:0.75em;color:#1e293b;margin-bottom:3px">
+        ▸ 第${line}行 (${visChars.length}/${chars.length}字符)
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:3px">`;
+
+    visChars.forEach(c => {
+      const q = c.quality;
+      const allOk = q.cc_ok && q.hole_ok && q.gap_ok;
+      const bg = allOk ? '#f0fdf4' : '#fef2f2';
+      const border = allOk ? '#bbf7d0' : '#fecaca';
+      const charId = `char_${c.line}_${esc(c.char)}`;
+      // 异常字符显示详细过程图
+      let detailImgs = '';
+      if (!allOk) {
+        detailImgs = `<div style="display:flex;gap:4px;margin-top:4px">
+          ${c.thumb ? `<figure style="margin:0;text-align:center"><img src="${c.thumb}" style="height:50px;border:1px solid #e2e8f0;border-radius:4px" title="二值图"><figcaption style="font-size:0.6em;color:#94a3b8">二值</figcaption></figure>` : ''}
+          ${c.cc_vis ? `<figure style="margin:0;text-align:center"><img src="${c.cc_vis}" style="height:50px;border:1px solid #e2e8f0;border-radius:4px" title="连通域着色"><figcaption style="font-size:0.6em;color:#94a3b8">CC着色</figcaption></figure>` : ''}
+          ${c.edge_vis ? `<figure style="margin:0;text-align:center"><img src="${c.edge_vis}" style="height:50px;border:1px solid #e2e8f0;border-radius:4px" title="边缘检测"><figcaption style="font-size:0.6em;color:#94a3b8">边缘</figcaption></figure>` : ''}
+        </div>`;
+      }
+      html += `<div id="${charId}" style="display:inline-flex;flex-direction:column;align-items:center;
+        background:${bg};border:1px solid ${border};
+        border-radius:8px;padding:5px 8px;font-size:0.85em;min-width:70px">
+        <span style="display:inline-flex;align-items:center;gap:4px">
+          ${c.thumb ? `<img src="${c.thumb}" style="height:28px;width:auto;border-radius:3px;vertical-align:middle">` : ''}
+          <b style="font-size:1em">${esc(c.char)}</b>
+        </span>
+        ${allOk ? '' : `<span style="color:#dc2626;font-weight:600;font-size:0.85em">${c.detail}</span>`}
+        ${detailImgs}
+      </div>`;
+    });
+
+    html += `</div></div>`;
+  }
+
+  if (!_charShowAll && badCount === 0) {
+    html += `<div style="color:#16a34a;padding:8px">✅ 全部 ${charQualities.length} 个字符正常</div>`;
+  }
+
+  defectCards.innerHTML = html;
+}
+
+window._toggleCharView = function() {
+  _charShowAll = document.getElementById('charShowAll')?.checked ?? false;
+  if (_lineData?.char_qualities) {
+    renderCharQualityCards(_lineData.char_qualities);
+  }
+};
 
 function renderQualityCards(data) {
   const defectSection = document.getElementById('defectSection');
@@ -177,16 +395,16 @@ function renderQualityCards(data) {
       <h4>${icon} ${esc(item.text)}${issueText}</h4>
       ${reasonHtml}
       <div class="defect-imgs">
-        ${v.compare_crop ? `<figure class="wide"><img src="${v.compare_crop}"><figcaption>① 原图/模板对比</figcaption></figure>` : ''}
-        ${v.denoise ? `<figure class="wide"><img src="${v.denoise}"><figcaption>② 中值滤波去噪</figcaption></figure>` : ''}
-        ${v.clahe ? `<figure class="wide"><img src="${v.clahe}"><figcaption>③ CLAHE对比度增强</figcaption></figure>` : ''}
-        ${v.compare_binary ? `<figure class="wide"><img src="${v.compare_binary}"><figcaption>④ 二值化对比</figcaption></figure>` : ''}
+        ${v.compare_crop ? `<figure class="wide"><img src="${v.compare_crop}" style="max-height:240px"><figcaption>① 原图/模板对比</figcaption></figure>` : ''}
+        ${v.denoise ? `<figure class="wide"><img src="${v.denoise}" style="max-height:240px"><figcaption>② 中值滤波去噪</figcaption></figure>` : ''}
+        ${v.clahe ? `<figure class="wide"><img src="${v.clahe}" style="max-height:240px"><figcaption>③ CLAHE对比度增强</figcaption></figure>` : ''}
+        ${v.compare_binary ? `<figure class="wide"><img src="${v.compare_binary}" style="max-height:240px"><figcaption>④ 二值化对比</figcaption></figure>` : ''}
       </div>
-      <div class="defect-imgs" style="margin-top:6px">
-        ${q.coverage_map ? `<figure><img src="${q.coverage_map}"><figcaption>⑤ 覆盖率(参考)</figcaption></figure>` : ''}
-        ${q.continuity_map ? `<figure><img src="${q.continuity_map}"><figcaption>⑥ 连续性/孔洞</figcaption></figure>` : ''}
+      <div class="defect-imgs" style="margin-top:8px">
+        ${q.coverage_map ? `<figure><img src="${q.coverage_map}" style="max-height:160px"><figcaption>⑤ 覆盖率(参考)</figcaption></figure>` : ''}
+        ${q.continuity_map ? `<figure><img src="${q.continuity_map}" style="max-height:160px"><figcaption>⑥ 连续性/孔洞</figcaption></figure>` : ''}
       </div>
-      ${v.defect_marked ? `<div class="defect-imgs" style="margin-top:6px"><figure class="wide" style="border:2px solid ${allPass ? '#16a34a' : '#dc2626'}"><img src="${v.defect_marked}"><figcaption style="font-weight:600;color:${allPass ? '#16a34a' : '#dc2626'}">🔍 ⑦ 缺陷标注</figcaption></figure></div>` : ''}
+      ${v.defect_marked ? `<div class="defect-imgs" style="margin-top:8px"><figure class="wide" style="border:2px solid ${allPass ? '#16a34a' : '#dc2626'}"><img src="${v.defect_marked}" style="max-height:260px"><figcaption style="font-weight:600;color:${allPass ? '#16a34a' : '#dc2626'}">🔍 ⑦ 缺陷标注</figcaption></figure></div>` : ''}
       </div></div>`;
   });
   defectCards.innerHTML = cards;

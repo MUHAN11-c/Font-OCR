@@ -68,11 +68,22 @@
       <span class="ng">❌ 不合格 <b id="statFail">0</b></span>
     </div>
 
-    <!-- 原图 vs 标注图对比 -->
+    <!-- 第一行：原图 | OCR文字对比 -->
     <div class="image-panel">
       <div><h3>📸 原图</h3><img id="origImg" alt="original"></div>
       <div><h3>🔤 OCR文字对比</h3><img id="ocrOverlayImg" alt="ocr overlay"></div>
-      <div class="wide"><h3>✅ 检测标注（双面板）</h3><img id="annotImg" alt="annotated"></div>
+    </div>
+    <!-- 第二行：检测标注（全宽） -->
+    <div class="image-panel" style="margin-top:6px">
+      <div style="flex:1;min-width:100%">
+        <h3 style="display:flex;align-items:center;gap:6px">
+          ✅ 检测标注
+          <span class="toggle-switch" id="annotToggle" style="font-size:0.65em;background:#e2e8f0;padding:2px 10px;border-radius:10px;cursor:pointer;user-select:none;font-weight:400" onclick="window._switchAnnot()">
+            <span id="annotModeLabel">字符级</span>
+          </span>
+        </h3>
+        <img id="annotImg" alt="annotated" style="max-width:100%">
+      </div>
     </div>
 
     <!-- 识别文本列表（可折叠） -->
@@ -83,7 +94,7 @@
       <div class="table-wrap" id="textTableWrap">
         <table>
           <thead>
-            <tr><th><input type="checkbox" id="checkAll" checked onchange="toggleAll(this)" title="全选/取消"></th><th>#</th><th>文本</th><th>识别率</th><th>清晰度</th><th>断裂/孔洞</th><th>歪斜</th><th>重影</th></tr>
+            <tr id="tableHeadRow"><th><input type="checkbox" id="checkAll" checked onchange="toggleAll(this)" title="全选/取消"></th><th>#</th><th>文本</th><th>识别率</th><th>清晰度</th><th>断裂/孔洞</th><th>歪斜</th><th>重影</th></tr>
           </thead>
           <tbody id="textTable"></tbody>
         </table>
