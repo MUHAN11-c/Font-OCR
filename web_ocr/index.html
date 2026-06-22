@@ -68,12 +68,13 @@
       <span class="ng">❌ 不合格 <b id="statFail">0</b></span>
     </div>
 
-    <!-- 第一行：原图 | OCR文字对比 -->
+    <!-- 原图｜OCR文字对比 -->
     <div class="image-panel">
       <div><h3>📸 原图</h3><img id="origImg" alt="original"></div>
       <div><h3>🔤 OCR文字对比</h3><img id="ocrOverlayImg" alt="ocr overlay"></div>
     </div>
-    <!-- 第二行：检测标注（全宽） -->
+
+    <!-- 检测标注 + 模式切换 -->
     <div class="image-panel" style="margin-top:6px">
       <div style="flex:1;min-width:100%">
         <h3 style="display:flex;align-items:center;gap:6px">
@@ -84,6 +85,18 @@
         </h3>
         <img id="annotImg" alt="annotated" style="max-width:100%">
       </div>
+    </div>
+
+    <!-- ── 字符网格 ── -->
+    <div class="char-grid-section" id="charGridSection" style="display:none">
+      <h3 style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:0.95em;color:#1e293b">
+        🔤 字符级质量
+        <span style="font-weight:400;color:#94a3b8;font-size:0.75em" id="charGridSummary"></span>
+        <label style="margin-left:auto;font-size:0.7em;cursor:pointer;color:#64748b;user-select:none;font-weight:400">
+          <input type="checkbox" id="charGridShowOk" checked onchange="window._toggleCharGrid()"> 显示正常
+        </label>
+      </h3>
+      <div id="charGrid"></div>
     </div>
 
     <!-- 识别文本列表（可折叠） -->
@@ -116,8 +129,6 @@
   </div><!-- .main -->
 </div><!-- .container -->
 
-<!-- ═══════════ JavaScript（ES Module） ═══════════ -->
 <script type="module" src="/static/js/main.js"></script>
-
 </body>
 </html>

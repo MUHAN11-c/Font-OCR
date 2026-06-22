@@ -110,3 +110,36 @@ td.conf{color:#16a34a;font-weight:600}
 .defect-imgs img{min-height:40px;max-height:140px;height:auto;max-width:280px;border:1px solid #e2e8f0;border-radius:6px;object-fit:contain;display:block}
 .defect-imgs figure.wide img{max-height:280px;max-width:100%}
 .defect-imgs figcaption{font-size:0.75em;color:#94a3b8;margin-top:4px}
+
+/* ── 字符网格 ── */
+.char-grid-line{margin-bottom:12px}
+.char-grid-line-hd{
+  font-size:0.78em;font-weight:600;color:#475569;
+  padding:4px 8px;background:#f1f5f9;border-radius:6px;
+  cursor:pointer;user-select:none;display:flex;align-items:center;gap:6px;
+  margin-bottom:5px
+}
+.char-grid-line-hd:hover{background:#e2e8f0}
+.char-grid-line-hd .line-text{font-weight:400;color:#94a3b8;font-size:0.9em;margin-left:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:400px}
+.char-grid-row{display:flex;flex-wrap:wrap;gap:4px;padding:2px 0}
+.char-cell{
+  display:inline-flex;flex-direction:column;align-items:center;
+  padding:4px 5px;border-radius:8px;border:1px solid #e2e8f0;
+  background:#fff;cursor:pointer;transition:all 0.15s;
+  min-width:44px
+}
+.char-cell:hover{transform:scale(1.05);box-shadow:0 2px 8px rgba(0,0,0,.12);z-index:1}
+.char-cell.ok{border-color:#bbf7d0;background:#f0fdf4}
+.char-cell.bad{border-color:#fecaca;background:#fef2f2}
+.char-cell .char-thumb{height:28px;width:auto;image-rendering:pixelated;border-radius:3px}
+.char-cell .char-label{font-size:0.72em;font-weight:600;color:#334155;margin-top:2px}
+.char-cell .char-cc{font-size:0.6em;color:#94a3b8}
+.char-cell.bad .char-label{color:#dc2626}
+.char-cell.bad .char-cc{color:#dc2626}
+.char-cell .char-detail-imgs{display:none;margin-top:4px;gap:3px}
+.char-cell.expanded{position:relative;z-index:10;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+.char-cell.expanded .char-detail-imgs{display:flex;flex-direction:column}
+.char-cell .char-detail-imgs img{
+  height:60px;width:auto;border:1px solid #e2e8f0;border-radius:4px;
+  image-rendering:pixelated
+}

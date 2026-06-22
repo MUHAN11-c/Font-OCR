@@ -123,7 +123,7 @@ def split_word_to_chars(binary_region: np.ndarray, word_text: str) -> list:
     return [(s, e, word_text[i]) for i, (s, e) in enumerate(segs)]
 
 
-def build_char_regions(binary, word_boxes, text):
+def build_char_regions(binary, word_boxes, text, gray_img=None):
     h, w = binary.shape
     regions = []
     if not word_boxes or not text:
@@ -172,7 +172,25 @@ def build_char_regions(binary, word_boxes, text):
                     gap_px = np.count_nonzero(binary[:, gx1:gx2])
             regions.append((cx1, cx2, word, gap_px > 40))
         else:
-            # 多字词：按字符数比例均分，再用二值投影微调切分点
+            # 多字词（英文单词）：优先用局部灰度投影精确分割
+            if gray_img is not None and n > 1:
+                y1_g, y2_g = max(0, y1), min(gray_img.shape[0], y2)
+                x1_g, x2_g = max(0, x1), min(gray_img.shape[1], x2)
+                if x2_g > x1_g and y2_g > y1_g:
+                    word_gray = gray_img[y1_g:y2_g, x1_g:x2_g]
+                    char_splits = split_word_chars_local_proj(word_gray, word)
+                    for cx1, cx2, ch in char_splits:
+                        cx1, cx2 = x1 + cx1, x1 + cx2
+                        gap_px = 0
+                        if regions:
+                            prev_end = regions[-1][1]
+                            gx1, gx2 = max(0, prev_end), min(w, cx1)
+                            if gx2 > gx1:
+                                gap_px = np.count_nonzero(binary[:, gx1:gx2])
+                        regions.append((max(0, cx1), min(w, cx2), ch, gap_px > 40))
+                    continue
+
+            # 回退：按字符数比例均分 + 二值投影微调
             for i, ch in enumerate(word):
                 cx1 = x1 + int(bw * i / n)
                 cx2 = x1 + int(bw * (i + 1) / n) if i < n - 1 else x2
@@ -491,4 +509,63 @@ def draw_char_annotated(img: np.ndarray, char_polys: list,
     img_show.paste(img_left, (0, 0, w, h))
     img_show.paste(Image.fromarray(img_right), (w, 0, w * 2, h))
     return img_show
+
+
+def split_word_chars_local_proj(gray_roi: np.ndarray, word_text: str) -> list:
+    """
+    利用字符顶部/底部的无粘连区域做局部分割。
+
+    激光蚀刻字符在笔画中间(h/3~2h/3)可能粘连，但顶部(0~h/3)和
+    底部(2h/3~h)区域字符间有清晰间隙。用这两个区域做投影可精确分割。
+
+    参数:
+        gray_roi:  词区域的灰度图（原图，非二值化）
+        word_text: 词文本（如 "Model"）
+
+    返回:
+        [(rel_x1, rel_x2, char), ...]  每个字符在区域内的相对 x 范围
+    """
+    h, w = gray_roi.shape
+    n = len(word_text)
+    if n <= 1 or w < 6 or h < 8:
+        return [(0, w, word_text)]
+
+    bg_val = float(np.median(gray_roi[:3, :]))
+
+    # 顶部 1/3 + 底部 1/3 (避开中间粘连区)
+    top = gray_roi[:max(1, h // 3), :]
+    bot = gray_roi[2 * h // 3:, :]
+    top_proj = np.clip(bg_val - top.astype(np.float64), 0, None).sum(axis=0)
+    bot_proj = np.clip(bg_val - bot.astype(np.float64), 0, None).sum(axis=0)
+    combined = top_proj + bot_proj
+
+    if len(combined) > 3:
+        combined = np.convolve(combined, np.ones(3) / 3, mode='same')
+
+    # 均分初始 → 在局部投影谷底搜索精确边界
+    search_r = max(2, int(w / n / 3))
+    splits = []
+    for i in range(1, n):
+        init_x = int(w * i / n)
+        lo, hi = max(1, init_x - search_r), min(w - 1, init_x + search_r)
+        splits.append(lo + int(np.argmin(combined[lo:hi])))
+
+    # 最小宽度约束
+    min_w = max(2, int(w / n / 3))
+    prev = 0
+    refined = []
+    for s in splits:
+        if s - prev < min_w:
+            s = prev + min_w
+        refined.append(min(s, w - min_w * (n - len(refined) - 1)))
+        prev = refined[-1]
+
+    regions = []
+    prev = 0
+    for i, s in enumerate(refined):
+        if i < n - 1:
+            regions.append((prev, s, word_text[i]))
+            prev = s
+    regions.append((prev, w, word_text[n - 1]))
+    return regions
 

@@ -128,16 +128,20 @@ window._switchAnnot = function() {
       '<span style="color:#16a34a">' + data.time + 's</span>';
     if (_annotMode === 'char') {
       document.getElementById('statsBar').style.display = 'none';
-      renderCharTable(_charData);
-      renderCharQualityCards(data.char_qualities || []);
+      document.getElementById('textTableWrap').classList.add('collapsed');
+      document.getElementById('defectSection').style.display = 'none';
+      document.getElementById('charGridSection').style.display = 'block';
+      renderCharGrid(data.char_qualities || data.char_results || []);
     } else {
       document.getElementById('statTotal').textContent = data.count;
       document.getElementById('statPass').textContent = data.pass_count || 0;
       document.getElementById('statFail').textContent = data.fail_count || 0;
       document.getElementById('statsBar').style.display = 'flex';
+      document.getElementById('textTableWrap').classList.remove('collapsed');
+      document.getElementById('charGridSection').style.display = 'none';
+      document.getElementById('defectSection').style.display = 'block';
       renderLineTable(data);
       renderQualityCards(data);
-      document.getElementById('defectSection').style.display = 'block';
     }
   }
 };
@@ -177,12 +181,14 @@ export function renderResults(data) {
 
   // 渲染表格（根据当前模式）
   if (_annotMode === 'char' && _charData) {
-    renderCharTable(_charData);
-    // 字符级质量卡片
-    renderCharQualityCards(data.char_qualities || []);
+    document.getElementById('textTableWrap').classList.add('collapsed');
+    document.getElementById('defectSection').style.display = 'none';
+    document.getElementById('charGridSection').style.display = 'block';
+    renderCharGrid(data.char_qualities || data.char_results || []);
   } else {
+    document.getElementById('charGridSection').style.display = 'none';
+    document.getElementById('textTableWrap').classList.remove('collapsed');
     renderLineTable(data);
-    // 行级质量卡片
     renderQualityCards(data);
     document.getElementById('defectSection').style.display = 'block';
   }
@@ -357,6 +363,126 @@ window._toggleCharView = function() {
   _charShowAll = document.getElementById('charShowAll')?.checked ?? false;
   if (_lineData?.char_qualities) {
     renderCharQualityCards(_lineData.char_qualities);
+  }
+};
+
+// ── 字符网格 ──
+let _charGridShowOk = true;
+
+function renderCharGrid(charQualities) {
+  const grid = document.getElementById('charGrid');
+  const summary = document.getElementById('charGridSummary');
+  if (!charQualities || charQualities.length === 0) {
+    grid.innerHTML = '<div style="color:#94a3b8;padding:8px">暂无字符数据</div>';
+    summary.textContent = '';
+    return;
+  }
+
+  const results = _lineData?.results || [];
+
+  // 统计
+  const total = charQualities.length;
+  const bad = charQualities.filter(c => (c.detail || '正常') !== '正常').length;
+  const normal = total - bad;
+  summary.textContent = bad + ' 异常 / ' + total + ' 字符';
+
+  // 按行分组
+  const groups = [];
+  let curLine = -1, curGroup = null;
+  charQualities.forEach((c, i) => {
+    if (c.line !== curLine) {
+      curLine = c.line;
+      const lineText = results[curLine - 1]?.text || ('第' + curLine + '行');
+      curGroup = { line: curLine, text: lineText, items: [] };
+      groups.push(curGroup);
+    }
+    const q = c.quality || {};
+    curGroup.items.push({
+      ...c, idx: i,
+      isOk: (c.detail || '正常') === '正常',
+      cc: q.cc != null ? q.cc : '-',
+      expCc: q.expected_cc != null ? q.expected_cc : '-',
+      holes: q.holes != null ? q.holes : '-',
+      expHoles: q.expected_holes != null ? q.expected_holes : '-',
+    });
+  });
+
+  let html = '';
+  groups.forEach(g => {
+    const lineBad = g.items.filter(it => !it.isOk).length;
+    const lineId = 'cg_line_' + g.line;
+
+    html += '<div class="char-grid-line">';
+    html += '<div class="char-grid-line-hd" onclick="window._toggleCharLine(\'' + lineId + '\')">';
+    html += '<span id="' + lineId + '_arrow" style="font-size:0.7em">▼</span>';
+    html += '第' + g.line + '行';
+    if (lineBad > 0) {
+      html += ' <span style="color:#dc2626;font-size:0.85em">' + lineBad + '异常</span>';
+    } else {
+      html += ' <span style="color:#16a34a;font-size:0.85em">正常</span>';
+    }
+    html += '<span class="line-text">' + esc(g.text.substring(0, 60)) + '</span>';
+    html += '</div>';
+
+    html += '<div class="char-grid-row ' + lineId + '_row">';
+    g.items.forEach(it => {
+      if (!_charGridShowOk && it.isOk) return;
+      const cellClass = it.isOk ? 'ok' : 'bad';
+      const ccInfo = it.cc + '/' + it.expCc;
+      const charId = 'cell_' + g.line + '_' + it.idx;
+
+      html += '<div class="char-cell ' + cellClass + '" id="' + charId + '"';
+      html += ' onclick="window._expandCharCell(\'' + charId + '\')"';
+      html += ' title="' + esc(it.char || '?') + ' | CC:' + ccInfo + ' | ' + esc(it.detail || '正常') + '"';
+      html += '>';
+
+      // 缩略图
+      if (it.thumb) {
+        html += '<img class="char-thumb" src="' + it.thumb + '" alt="' + esc(it.char || '') + '">';
+      } else {
+        html += '<div class="char-thumb" style="width:28px;height:28px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;border-radius:3px">';
+        html += '<span style="font-size:0.7em;color:#94a3b8">' + esc(it.char || '?') + '</span></div>';
+      }
+
+      // 字符名 + CC信息
+      html += '<span class="char-label">' + esc(it.char || '?') + '</span>';
+      html += '<span class="char-cc">' + ccInfo + '</span>';
+
+      // 异常详情图 (默认隐藏, 点击展开)
+      if (!it.isOk) {
+        html += '<div class="char-detail-imgs">';
+        if (it.cc_vis) {
+          html += '<figure style="margin:0"><img src="' + it.cc_vis + '"><figcaption>CC着色</figcaption></figure>';
+        }
+        if (it.edge_vis) {
+          html += '<figure style="margin:0"><img src="' + it.edge_vis + '"><figcaption>边缘</figcaption></figure>';
+        }
+        html += '<span style="font-size:0.6em;color:#dc2626;text-align:center;max-width:60px">' + esc(it.detail || '') + '</span>';
+        html += '</div>';
+      }
+
+      html += '</div>';
+    });
+    html += '</div></div>';
+  });
+
+  grid.innerHTML = html;
+}
+
+window._expandCharCell = function(cellId) {
+  const cell = document.getElementById(cellId);
+  if (!cell) return;
+  // 关闭其他已展开的
+  document.querySelectorAll('.char-cell.expanded').forEach(el => {
+    if (el.id !== cellId) el.classList.remove('expanded');
+  });
+  cell.classList.toggle('expanded');
+};
+
+window._toggleCharGrid = function() {
+  _charGridShowOk = document.getElementById('charGridShowOk')?.checked ?? true;
+  if (_lineData?.char_qualities) {
+    renderCharGrid(_lineData.char_qualities);
   }
 };
 

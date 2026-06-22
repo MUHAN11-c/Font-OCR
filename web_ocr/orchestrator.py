@@ -63,16 +63,30 @@ def run_inspection(img, gray, ocr_results, ocr_template,
         char_regions = None
         char_polys_line = char_polys_for_results[idx] if char_polys_for_results and idx < len(char_polys_for_results) else None
         if wb_roi:
-            char_regions = build_char_regions(roi_bin, wb_roi, r['text'])
+            # build_char_regions 需要完整 ROI 尺寸的 gray/binary 图像
+            # wb_roi 是 ROI 内坐标, 局部分割需按此坐标索引灰度图
+            x1_r, y1_r = r['x'], r['y']
+            x2_r = min(img.shape[1], x1_r + r['w'])
+            y2_r = min(img.shape[0], y1_r + r['h'])
+            roi_gray_full = cv2.cvtColor(img[y1_r:y2_r, x1_r:x2_r], cv2.COLOR_BGR2GRAY)
+            _, roi_bin_full = cv2.threshold(
+                cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8)).apply(roi_gray_full),
+                0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+            char_regions = build_char_regions(roi_bin_full, wb_roi, r['text'],
+                                              gray_img=roi_gray_full)
         if not char_regions and char_polys_line:
             char_regions = build_char_regions_from_ocr(
                 char_polys_line, r['text'], r['x'], r['y'])
 
-        # 坐标系对齐：roi_bin 被紧贴裁剪偏移了 (tx1, ty1)，char_regions 需同步偏移
+        # 坐标系对齐：char_regions 是 ROI 内坐标 → 转为 tight-crop 坐标
         if char_regions:
-            char_regions = [(max(0, x1 - tx1), max(1, x2 - tx1), ch, gap)
-                           for x1, x2, ch, gap in char_regions
-                           if x2 - tx1 > 0]
+            shifted = []
+            for x1, x2, ch, gap in char_regions:
+                sx1 = max(0, x1 - tx1)
+                sx2 = max(1, x2 - tx1)
+                if sx2 > sx1:
+                    shifted.append((sx1, sx2, ch, gap))
+            char_regions = shifted
 
         stroke_result = stroke.analyze(roi_bin, wb_roi, r['text'], template_roi,
                                         char_regions=char_regions)
