@@ -24,7 +24,7 @@ import { fetchInfo, detectImage } from './api.js';
 import { initParams } from './params.js';
 import { initUpload } from './upload.js';
 import {
-  setQualityData, renderResults,
+  setQualityData, renderResults, renderAdjustPanel,
   onRowToggle, toggleAll, toggleSection, toggleQualityView,
 } from './render.js';
 
@@ -89,6 +89,9 @@ async function run(file) {
 
     // 渲染结果
     renderResults(data);
+
+    // 字符框微调面板
+    renderAdjustPanel(data);
 
   } catch (e) {
     showErr('检测失败: ' + e.message);

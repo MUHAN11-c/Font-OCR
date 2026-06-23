@@ -511,6 +511,212 @@ def draw_char_annotated(img: np.ndarray, char_polys: list,
     return img_show
 
 
+
+def extract_chars_ctc_watershed(page, pre_img, ocr_pipeline,
+                               rec_polys=None, char_margin=0) -> list:
+    """
+    CTC 种子 + 射线搜索 → 最小逐字符框。
+
+    算法（方案 A — 射线搜索）：
+    1. CTC 识别模型给出每个字符的水平中心位置（种子点）
+    2. 双阈值二值化 + 自适应核闭运算 → 高质量二值图
+    3. 从每个种子点向左右做射线搜索，遇到连续空白列即停止
+    4. 连通域验证：在搜索区域内找实际前景最左/最右像素
+    5. 投影谷底约束：相邻字符边界不超过投影谷底，防止重叠
+    6. y 坐标插值 → 全局坐标输出
+
+    特点：自适应图像大小、收敛到最小紧贴框、不切笔画。
+    """
+    data = page.json['res']
+    boxes = data.get('rec_boxes', [])
+    texts = data.get('rec_texts', [])
+    rec_model = ocr_pipeline.text_rec_model
+
+    from scipy.ndimage import gaussian_filter1d
+
+    all_chars = []
+
+    for line_idx, (box, text) in enumerate(zip(boxes, texts)):
+        x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
+        line_h, line_w = y2 - y1, x2 - x1
+        line_img = pre_img[y1:y2, x1:x2]
+        line_gray = cv2.cvtColor(line_img, cv2.COLOR_BGR2GRAY)
+
+        if line_img.size == 0 or line_w < 4:
+            continue
+
+        # ── 1. CTC 种子点 ──
+        seeds = []
+        try:
+            rec_r = list(rec_model([line_img], return_word_box=True))
+            if rec_r:
+                _, word_info = rec_r[0]["rec_text"]
+                col_num, wl, wcl, sl = word_info
+                if col_num > 0:
+                    cell = line_w / col_num
+                    for word, wc, st in zip(wl, wcl, sl):
+                        for ch, col in zip(word, wc):
+                            cx = int((col + 0.5) * cell)
+                            seeds.append((cx, ch))
+        except Exception:
+            continue
+
+        n = len(seeds)
+        if n < 2:
+            continue
+
+        # ── 2. 二值图（双阈值 + 自适应核闭运算） ──
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        line_eq = clahe.apply(line_gray)
+        _, bin1 = cv2.threshold(line_eq, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        win_sz = max(3, min(99, (line_w // 4) | 1))
+        bin2 = cv2.adaptiveThreshold(line_gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                      cv2.THRESH_BINARY_INV, win_sz, 4)
+        binary = cv2.bitwise_or(bin1, bin2)
+
+        char_spacing = line_w / n
+        kw = max(2, int(char_spacing / 12))
+        kh = max(2, line_h // 10)
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kw, kh))
+        binary_closed = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
+
+        # ── 3. 投影谷底（用于约束相邻字符不重叠） ──
+        gray_inv = 255.0 - line_gray.astype(np.float64)
+        top_g = gray_inv[:max(1, line_h // 3), :].mean(axis=0)
+        bot_g = gray_inv[2 * line_h // 3:, :].mean(axis=0)
+        edge_g_arr = np.abs(cv2.Sobel(line_gray, cv2.CV_64F, 1, 0, ksize=3)).mean(axis=0)
+        for arr in [top_g, bot_g, edge_g_arr]:
+            arr[:] = gaussian_filter1d(arr, sigma=max(0.8, line_w / 200))
+            if arr.max() > arr.min():
+                arr[:] = (arr - arr.min()) / (arr.max() - arr.min())
+        gap_signal = (1.0 - top_g) * 0.4 + (1.0 - bot_g) * 0.4 + (1.0 - edge_g_arr) * 0.2
+        col_fg = (top_g + bot_g) / 2.0
+
+        # 投影谷底边界（硬约束，防止框重叠）
+        proj_bounds = [0]
+        for i in range(n - 1):
+            lo = seeds[i][0] + max(2, (seeds[i+1][0] - seeds[i][0]) // 4)
+            hi = seeds[i+1][0] - max(2, (seeds[i+1][0] - seeds[i][0]) // 4)
+            if lo < hi:
+                gap_x = lo + int(np.argmax(gap_signal[lo:hi]))
+            else:
+                gap_x = (seeds[i][0] + seeds[i+1][0]) // 2
+            proj_bounds.append(gap_x)
+        proj_bounds.append(line_w)
+
+        # ── 4. 射线搜索：从种子点向左右找字符边界 ──
+        # 自适应间隙阈值
+        if char_spacing < 20:
+            gap_thresh = 2
+        elif char_spacing > 40:
+            gap_thresh = max(2, int(char_spacing / 5))
+        else:
+            gap_thresh = max(2, int(char_spacing / 6))
+        max_search = max(5, int(char_spacing * 0.6))
+
+        # ── 字符类型分类函数 ──
+        import unicodedata
+        def _char_cat(ch):
+            if not ch: return ''
+            if '一' <= ch <= '鿿' or unicodedata.east_asian_width(ch) in ('W', 'F'):
+                return 'cjk'
+            if ch in './,[]:;-()':
+                return 'punct'
+            if ch.isdigit():
+                return 'digit'
+            if ch.isalpha():
+                return 'alpha'
+            return ''
+
+        line_chars = []
+        for i, (cx, ch) in enumerate(seeds):
+            cat = _char_cat(ch)
+
+            # ── 4a. 字符类型偏置（从2轮手动调整迭代学习）──
+            bias_l, bias_r = 0, 0
+            if cat == 'cjk':
+                bias_l, bias_r = -2, 2
+            elif cat == 'punct':
+                bias_l, bias_r = -3, -5
+            elif cat == 'alpha':
+                bias_l, bias_r = -4, -3
+            elif cat == 'digit':
+                bias_l, bias_r = -2, -3
+
+            # 投影约束（适度放宽，供偏置空间）
+            expand = max(2, int(char_spacing * 0.25))
+            left_limit = max(0, proj_bounds[i] - expand)
+            right_limit = min(line_w, proj_bounds[i + 1] + expand)
+
+            # 向左射线搜索（从 cx+bias_l 开始）
+            search_left = cx + bias_l
+            blank_run = 0
+            for x in range(cx + bias_l, max(0, cx - max_search) - 1, -1):
+                if not binary_closed[:, x].any():
+                    blank_run += 1
+                    if blank_run >= gap_thresh:
+                        search_left = x + blank_run
+                        break
+                else:
+                    blank_run = 0
+            else:
+                search_left = max(0, cx + bias_l - max_search)
+
+            # 向右射线搜索（从 cx+bias_r 开始）
+            search_right = cx + bias_r
+            blank_run = 0
+            for x in range(cx + bias_r, min(line_w, cx + max_search)):
+                if not binary_closed[:, x].any():
+                    blank_run += 1
+                    if blank_run >= gap_thresh:
+                        search_right = x - blank_run + 1
+                        break
+                else:
+                    blank_run = 0
+            else:
+                search_right = min(line_w, cx + bias_r + max_search)
+
+            # ── 5. 连通域精确定界 ──
+            region = binary_closed[:, max(0, search_left):min(line_w, search_right)]
+            if region.size > 0:
+                col_has = (region > 0).any(axis=0)
+                fg_cols = np.where(col_has)[0]
+                if len(fg_cols) > 0:
+                    left = search_left + int(fg_cols[0])
+                    right = search_left + int(fg_cols[-1]) + 1
+                else:
+                    left, right = search_left, search_right
+            else:
+                left, right = left_limit, right_limit
+
+            # 约束：不超出投影谷底
+            left = max(left_limit, left)
+            right = min(right_limit, right)
+
+            # 最小宽度
+            if right - left < 2:
+                right = min(line_w, left + 2)
+
+            # ── 6. y 坐标插值 + 全局坐标 ──
+            if rec_polys is not None and line_idx < len(rec_polys):
+                poly = np.array(rec_polys[line_idx])
+                tl, tr = poly[0], poly[1]
+                bl, br = poly[3], poly[2]
+                t = (left + right) / 2 / line_w if line_w > 0 else 0.5
+                ty1 = int(tl[1] + (tr[1] - tl[1]) * t)
+                by1 = int(bl[1] + (br[1] - bl[1]) * t)
+                cy1 = min(ty1, by1)
+                cy2 = max(ty1, by1)
+            else:
+                cy1, cy2 = y1, y2
+
+            if ch.strip():
+                line_chars.append((x1 + left, cy1, x1 + right, cy2, ch))
+
+        all_chars.extend(line_chars)
+
+    return all_chars
+
 def split_word_chars_local_proj(gray_roi: np.ndarray, word_text: str) -> list:
     """
     利用字符顶部/底部的无粘连区域做局部分割。

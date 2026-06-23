@@ -1,0 +1,24 @@
+graph TB
+    subgraph cmd["命令流（自顶向下）"]
+        direction TB
+        L6["L6 任务层<br/>BehaviorTree/NEXUS/VLA<br/>焊接/分拣/装配/AOI"] -->|"下达任务"| L5["L5 规划层<br/>MoveIt2/cuMotion/MTC<br/>运动规划+碰撞避免"]
+        L5 -->|"发送轨迹"| L4["L4 感知层<br/>YOLO→SAM2→FoundationPose<br/>检测→分割→位姿→抓取"]
+        L4 -->|"发布位姿"| L3["L3 控制层<br/>ros2_control<br/>JointTrajectoryController"]
+        L3 -->|"输出指令"| L2["L2 通信层<br/>EtherNet/IP, OPC UA<br/>EGM, RTDE, micro-ROS"]
+        L2 -->|"协议转换"| L1["L1 硬件层<br/>ABB/KUKA/FANUC/UR<br/>RealSense/Jetson/PLC"]
+    end
+
+    subgraph data["数据流（自底向上）"]
+        direction BT
+        D1["L1 传感器数据<br/>相机/编码器"] --> D2["L2 Topic转发<br/>OPC UA/Topic"]
+        D2 --> D3["L3 检测结果<br/>Image→Detection"]
+        D3 --> D4["L4 规划反馈<br/>PlanningScene"]
+        D4 --> D5["L5 执行状态<br/>BT Condition"]
+    end
+
+    style L6 fill:#e3f2fd
+    style L5 fill:#fff3e0
+    style L4 fill:#e8f5e9
+    style L3 fill:#fce4ec
+    style L2 fill:#f3e5f5
+    style L1 fill:#e0f7fa

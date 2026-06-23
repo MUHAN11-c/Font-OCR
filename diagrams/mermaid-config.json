@@ -1,0 +1,18 @@
+{
+  "theme": "default",
+  "themeVariables": {
+    "fontSize": "13px",
+    "fontFamily": "Microsoft YaHei, Noto Sans CJK SC, sans-serif"
+  },
+  "flowchart": {
+    "useMaxWidth": false,
+    "htmlLabels": true,
+    "nodeSpacing": 30,
+    "rankSpacing": 45
+  },
+  "sequence": {
+    "useMaxWidth": false,
+    "actorMargin": 40,
+    "messageMargin": 30
+  }
+}

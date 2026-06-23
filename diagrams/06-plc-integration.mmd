@@ -1,0 +1,25 @@
+graph LR
+    subgraph ros2["ROS2 主控 (Jetson/PC)"]
+        A["相机驱动节点"] --> B["YOLO检测节点"]
+        B --> C["AOI检测节点"]
+        C --> D["机器人控制节点"]
+    end
+
+    subgraph plc["PLC (S7-1500)"]
+        E["传送带控制"]
+        F["传感器IO"]
+        G["安全联锁"]
+    end
+
+    subgraph robot["机器人"]
+        H["机械臂"]
+        I["夹爪"]
+    end
+
+    plc -.->|"EtherNet/IP<br/>OPC UA<br/>Snap7"| ros2
+    ros2 -->|"控制指令"| robot
+    robot -->|"状态反馈"| ros2
+
+    style ros2 fill:#e3f2fd
+    style plc fill:#fff3e0
+    style robot fill:#e8f5e9

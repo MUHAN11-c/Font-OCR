@@ -1,0 +1,27 @@
+graph TB
+    AI["🤖 AI大模型层<br/>VLA: Hy-VLA/ACoT-VLA/StarVLA<br/>VLM: GPT-4V/Qwen-VL<br/>LLM: DeepSeek/Llama3"] --> RL["🧠 机器人学习层<br/>LeRobot/Isaac Lab<br/>IL: ACT/Diffusion Policy<br/>RL: PPO/SAC/COMPASS"]
+    RL --> DATA["📊 数据层<br/>OXE/DROID/LIBERO<br/>RoboTwin 2.0"]
+    DATA --> PERC["👁️ 2D/3D感知层<br/>YOLOv12/SAM2<br/>FoundationPose<br/>FoundationStereo v2"]
+    PERC --> INSP["🔍 检测层<br/>PatchCore/SuperADD<br/>Anomalib/EfficientAD"]
+    PERC --> GRASP["✋ 抓取层<br/>AnyGrasp<br/>Contact-GraspNet<br/>Splat-MOVER"]
+    GRASP --> PLAN["🎯 规划层<br/>MoveIt2/cuMotion<br/>MTC/CRISP"]
+    PLAN --> CTRL["🔧 控制层<br/>ros2_control<br/>JointTrajectory"]
+    CTRL --> COMM["🏭 工业通信层<br/>EtherNet/IP, OPC UA<br/>Modbus, Snap7"]
+    COMM --> NAV["🗺️ 导航与协同层<br/>SLAM/Nav2<br/>Open-RMF"]
+    NAV --> MID["📡 中间件与数据层<br/>Zenoh/DDS<br/>MCAP/Foxglove"]
+    MID --> MLOPS["🏗️ MLOps与数字孪生<br/>MLflow/DVC/GitOps<br/>Isaac Sim/Omniverse"]
+    MLOPS --> DEPLOY["🚀 部署层<br/>Docker/TensorRT<br/>PREEMPT_RT/SROS2"]
+
+    style AI fill:#e3f2fd
+    style RL fill:#fff3e0
+    style DATA fill:#e8f5e9
+    style PERC fill:#fce4ec
+    style INSP fill:#f3e5f5
+    style GRASP fill:#e0f7fa
+    style PLAN fill:#fff8e1
+    style CTRL fill:#ede7f6
+    style COMM fill:#efebe9
+    style NAV fill:#e1f5fe
+    style MID fill:#f9fbe7
+    style MLOPS fill:#e8eaf6
+    style DEPLOY fill:#c8e6c9

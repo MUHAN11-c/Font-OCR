@@ -1,0 +1,18 @@
+graph TB
+    L1["① 图像采集: RealSense/ZED/Basler<br/>realsense-ros/zed-ros2-wrapper"] --> L2["② 相机标定: 内参标定<br/>手眼标定 AX=XB<br/>eye-in-hand/eye-to-hand"]
+    L2 --> L3["③ 2D/3D感知: YOLOv8~v12<br/>SAM2实例分割<br/>FoundationPose 6D位姿"]
+    L3 --> L4["④ 3D场景理解: PCL/Open3D<br/>nvblox GPU重建<br/>FoundationStereo v2"]
+    L4 --> L5["⑤ 抓取规划: AnyGrasp<br/>Contact-GraspNet<br/>FCL碰撞检测"]
+    L5 --> L6["⑥ 运动规划: MoveIt2/cuMotion<br/>MTC任务流水线<br/>CRISP柔顺控制"]
+    L6 --> L7["⑦ 控制执行: ros2_control<br/>JointTrajectory<br/>PLC通信/micro-ROS"]
+    L7 --> L8["⑧ 任务编排: BehaviorTree<br/>NEXUS产线编排<br/>LLM/VLA端到端"]
+    L8 --> L9["⑨ 数字孪生: Isaac Sim<br/>Gazebo/MuJoCo<br/>Sim-to-Real迁移"]
+    style L1 fill:#e3f2fd
+    style L2 fill:#fff3e0
+    style L3 fill:#e8f5e9
+    style L4 fill:#fce4ec
+    style L5 fill:#f3e5f5
+    style L6 fill:#e0f7fa
+    style L7 fill:#fff8e1
+    style L8 fill:#ede7f6
+    style L9 fill:#efebe9

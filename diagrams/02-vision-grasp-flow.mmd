@@ -1,0 +1,17 @@
+graph LR
+    A["📷 相机<br/>RGB-D图像"] -->|"Topic:/image"| B["🔍 YOLO检测<br/>OBB定向框"]
+    B -->|"Topic:/detection"| C["📍 深度图→3D坐标<br/>相机坐标系"]
+    C -->|"TF变换"| D["🗺️ 手眼标定<br/>相机→基座变换"]
+    D -->|"物体基座位姿"| E["✋ AnyGrasp<br/>6-DOF抓取位姿"]
+    E -->|"抓取位姿"| F["🎯 MoveIt2<br/>运动规划"]
+    F -->|"关节轨迹"| G["🔧 ros2_control<br/>关节执行"]
+    G -->|"夹爪控制"| H["✅ 抓取完成"]
+
+    style A fill:#e3f2fd
+    style B fill:#e8f5e9
+    style C fill:#fff3e0
+    style D fill:#fce4ec
+    style E fill:#f3e5f5
+    style F fill:#e0f7fa
+    style G fill:#fff8e1
+    style H fill:#c8e6c9

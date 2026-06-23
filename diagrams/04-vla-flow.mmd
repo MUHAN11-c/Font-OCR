@@ -1,0 +1,22 @@
+graph LR
+    CAM["📷 相机图像"] --> VE["视觉编码器<br/>CLIP/DINOv3/SigLIP"]
+    VE --> VT["视觉Token"]
+
+    TEXT["📝 自然语言指令<br/>'抓红色螺丝'"] --> TE["文本编码器<br/>LLM Tokenizer"]
+    TE --> TT["文本Token"]
+
+    VT --> FUSE["跨模态融合<br/>LLM Backbone<br/>Llama/Qwen"]
+    TT --> FUSE
+
+    FUSE --> AD["动作解码器<br/>Flow Matching/DiT/自回归"]
+    AD --> ACT["动作序列<br/>[joint1,...,joint6,gripper]"]
+    ACT --> EXEC["🔧 ros2_control<br/>关节执行"]
+
+    style CAM fill:#e3f2fd
+    style TEXT fill:#fff3e0
+    style VE fill:#e8f5e9
+    style TE fill:#e8f5e9
+    style FUSE fill:#f3e5f5
+    style AD fill:#fce4ec
+    style ACT fill:#e0f7fa
+    style EXEC fill:#c8e6c9

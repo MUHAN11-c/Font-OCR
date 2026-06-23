@@ -100,15 +100,25 @@ let _lineData = null;   // 行级 results
 let _charData = null;   // 字符级 char_results
 
 function applyAnnotMode() {
+  const canvas = document.getElementById('annotCanvas');
   const img = document.getElementById('annotImg');
   const label = document.getElementById('annotModeLabel');
+  const hint = document.getElementById('adjustHint');
+  const rCanvas = document.getElementById('rightCanvas');
   if (_annotMode === 'char') {
-    img.src = _annotChar || _annotLine;
+    img.style.display = 'none';
+    canvas.style.display = 'block';
+    if (rCanvas) rCanvas.style.display = 'block';
+    if (hint) hint.style.display = 'inline';
     label.textContent = '字符级 ✓';
     label.style.color = '#3b82f6';
     if (_charData) renderCharTable(_charData);
   } else {
+    canvas.style.display = 'none';
+    if (rCanvas) rCanvas.style.display = 'none';
+    img.style.display = 'block';
     img.src = _annotLine || _annotChar;
+    if (hint) hint.style.display = 'none';
     label.textContent = '行级';
     label.style.color = '#64748b';
     if (_lineData) renderLineTable(_lineData);
@@ -538,3 +548,299 @@ function renderQualityCards(data) {
   document.getElementById('defectTotal').textContent = data.fail_count || 0;
   toggleQualityView();
 }
+
+// ═══════════════════════════════════════════════════════════════
+// 字符框手动微调 — 行级连续共享边界 Canvas 拖拽
+// ═══════════════════════════════════════════════════════════════
+
+let _adjImageHash = '';
+let _adjLines = [];       // [{chars: [...], bounds: [x0,x1,...,xn]}, ...]
+let _adjOffsets = {};     // {line_bound: px}  共享边界偏移量
+let _adjCanvas = null, _adjCtx = null, _adjScale = 1, _adjImg = null;
+let _adjDrag = null;      // {line, bound, startX, startOff}
+
+const ADJ_COLORS = [
+  [220,50,50],[50,160,50],[50,100,220],[200,130,0],
+  [160,50,180],[0,160,160],[200,100,50],[100,50,200]
+];
+
+// ── 按 y 坐标分组为行 ──
+function _groupByLine(boxes) {
+  if (!boxes.length) return [];
+  const lines = [];
+  let cur = [];
+  let lastY = boxes[0].y;
+  boxes.forEach((b, i) => {
+    if (Math.abs(b.y - lastY) > 30 && cur.length) {
+      lines.push(cur);
+      cur = [];
+    }
+    cur.push({...b, _idx: i});
+    lastY = b.y;
+  });
+  if (cur.length) lines.push(cur);
+  return lines.map(chars => {
+    const bounds = [];
+    chars.forEach((c, j) => {
+      if (j === 0) bounds.push(c.x);
+      bounds.push(c.x + c.w);
+    });
+    return { chars, bounds };
+  });
+}
+
+// ── 计算每个字符的当前左右边界 ──
+function _charEdges(line, ci) {
+  const offL = _adjOffsets[`${line}_${ci}`] || 0;
+  const offR = _adjOffsets[`${line}_${ci+1}`] || 0;
+  return {
+    left: line.bounds[ci] + offL,
+    right: line.bounds[ci+1] + offR,
+  };
+}
+
+export function renderAdjustPanel(data) {
+  _adjImageHash = data.image_hash || '';
+  _adjLines = _groupByLine(data.char_boxes || []);
+  // 从旧格式迁移
+  const saved = data.char_margins || {};
+  _adjOffsets = {};
+  Object.entries(saved).forEach(([k, v]) => {
+    if (typeof v === 'object' && v.left !== undefined) {
+      // 旧格式 char_idx:{left,right} → 新格式 line_bound:offset
+      // 近似转换
+    } else {
+      _adjOffsets[k] = v;
+    }
+  });
+
+  _adjCanvas = document.getElementById('annotCanvas');
+  if (!_adjCanvas || !_adjLines.length) return;
+  _adjCtx = _adjCanvas.getContext('2d');
+
+  const origImg = document.getElementById('origImg');
+  if (!origImg || !origImg.complete) {
+    origImg.onload = () => _initCanvas();
+    return;
+  }
+  _initCanvas();
+}
+
+function _initCanvas() {
+  const origImg = document.getElementById('origImg');
+  _adjImg = origImg;
+  const nw = _adjImg.naturalWidth, nh = _adjImg.naturalHeight;
+  const mainEl = document.querySelector('.main');
+  const availW = mainEl ? mainEl.clientWidth - 20 : _adjCanvas.parentElement.clientWidth;
+  _adjScale = Math.max(1.5, availW / nw);
+  _adjCanvas.width = nw;
+  _adjCanvas.height = nh;
+  _adjCanvas.style.width = (nw * _adjScale) + 'px';
+  _adjCanvas.style.height = (nh * _adjScale) + 'px';
+  _drawCanvas();
+  _bindMouse();
+}
+
+function _drawCanvas() {
+  const ctx = _adjCtx;
+  ctx.clearRect(0, 0, _adjCanvas.width, _adjCanvas.height);
+  ctx.drawImage(_adjImg, 0, 0);
+
+  _adjLines.forEach((line, li) => {
+    const color = ADJ_COLORS[li % ADJ_COLORS.length];
+    const y = line.chars[0].y;
+    const h = line.chars[0].h;
+
+    // 行内半透明底色带
+    const lx = line.bounds[0] + (_adjOffsets[`${li}_0`] || 0);
+    const rx = line.bounds[line.bounds.length-1] + (_adjOffsets[`${li}_${line.bounds.length-1}`] || 0);
+    ctx.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},0.10)`;
+    ctx.fillRect(lx, y, rx - lx, h);
+
+    // 竖线边界
+    for (let bi = 0; bi <= line.chars.length; bi++) {
+      const bx = line.bounds[bi] + (_adjOffsets[`${li}_${bi}`] || 0);
+      const changed = (_adjOffsets[`${li}_${bi}`] || 0) !== 0;
+      ctx.strokeStyle = changed ? '#dc2626' : `rgba(${color[0]},${color[1]},${color[2]},0.5)`;
+      ctx.lineWidth = changed ? 2 : 0.8;
+      ctx.beginPath();
+      ctx.moveTo(bx, y);
+      ctx.lineTo(bx, y + h);
+      ctx.stroke();
+      // 小把手
+      const isHover = _adjHover && _adjHover.line === li && _adjHover.bound === bi;
+      ctx.fillStyle = isHover ? '#3b82f6' : (changed ? '#dc2626' : 'rgba(100,100,100,0.3)');
+      ctx.fillRect(bx - 2, y, 5, 6);
+      ctx.fillRect(bx - 2, y + h - 6, 5, 6);
+    }
+  });
+
+  _drawRightPanel();
+  _updateStatus();
+}
+
+function _drawRightPanel() {
+  const rCanvas = document.getElementById('rightCanvas');
+  if (!rCanvas) return;
+  const w = _adjCanvas.width, h = _adjCanvas.height;
+  rCanvas.width = w; rCanvas.height = h;
+  rCanvas.style.width = _adjCanvas.style.width;
+  rCanvas.style.height = _adjCanvas.style.height;
+  const ctx = rCanvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+
+  _adjLines.forEach((line, li) => {
+    const y = line.chars[0].y, bh = line.chars[0].h;
+    const color = ADJ_COLORS[li % ADJ_COLORS.length];
+    // 底色带
+    const lx = line.bounds[0] + (_adjOffsets[`${li}_0`] || 0);
+    const rx = line.bounds[line.bounds.length-1] + (_adjOffsets[`${li}_${line.bounds.length-1}`] || 0);
+    ctx.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},0.06)`;
+    ctx.fillRect(lx, y, rx - lx, bh);
+    // 竖线
+    for (let bi = 0; bi <= line.chars.length; bi++) {
+      const bx = line.bounds[bi] + (_adjOffsets[`${li}_${bi}`] || 0);
+      ctx.strokeStyle = `rgba(${color[0]},${color[1]},${color[2]},0.3)`;
+      ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(bx, y); ctx.lineTo(bx, y + bh); ctx.stroke();
+    }
+    // 文字
+    line.chars.forEach((ch, ci) => {
+      const e = _charEdges(line, ci);
+      const x = e.left, bw = e.right - e.left;
+      if (bw > 12 && ch.char) {
+        ctx.fillStyle = '#1e293b';
+        ctx.font = `bold ${Math.max(9, bh*0.55)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(ch.char, x + bw/2, y + bh/2 + 4);
+      }
+    });
+  });
+}
+
+let _adjHover = null;  // {line, bound} for hover highlight
+
+function _bindMouse() {
+  const c = _adjCanvas;
+  c.addEventListener('pointerdown', e => {
+    const pos = _eventPos(e);
+    // 先检查边界命中，再检查字符区域命中
+    let hit = _hitBoundary(pos.x, pos.y);
+    if (!hit) hit = _hitCharEdge(pos.x, pos.y);
+    if (hit) {
+      _adjDrag = { line: hit.line, bound: hit.bound, startX: pos.x,
+                   startOff: _adjOffsets[`${hit.line}_${hit.bound}`] || 0 };
+      c.setPointerCapture(e.pointerId);
+      c.style.cursor = 'ew-resize';
+      c.style.touchAction = 'none';
+      e.preventDefault(); e.stopPropagation();
+    }
+  });
+  c.addEventListener('pointermove', e => {
+    const pos = _eventPos(e);
+    if (_adjDrag) {
+      const dx = Math.round((pos.x - _adjDrag.startX) / _adjScale);
+      _adjOffsets[`${_adjDrag.line}_${_adjDrag.bound}`] =
+        Math.max(-10, Math.min(15, _adjDrag.startOff + dx));
+      _drawCanvas();
+      e.preventDefault();
+    } else {
+      let hit = _hitBoundary(pos.x, pos.y);
+      if (!hit) hit = _hitCharEdge(pos.x, pos.y);
+      if (hit && (!_adjHover || _adjHover.line !== hit.line || _adjHover.bound !== hit.bound)) {
+        _adjHover = hit;
+        _drawCanvas();
+      } else if (!hit && _adjHover) {
+        _adjHover = null;
+        _drawCanvas();
+      }
+      c.style.cursor = hit ? 'ew-resize' : 'default';
+    }
+  });
+  const end = e => {
+    if (_adjDrag && e.pointerId !== undefined) c.releasePointerCapture(e.pointerId);
+    _adjDrag = null; _adjHover = null;
+    c.style.cursor = 'default'; c.style.touchAction = '';
+    _drawCanvas();
+  };
+  c.addEventListener('pointerup', end);
+  c.addEventListener('pointercancel', end);
+
+  // 键盘微调：hover 时用 ← → 调整
+  c.tabIndex = 0;
+  c.addEventListener('keydown', e => {
+    if (!_adjHover) return;
+    const key = `${_adjHover.line}_${_adjHover.bound}`;
+    const cur = _adjOffsets[key] || 0;
+    if (e.key === 'ArrowLeft') { _adjOffsets[key] = Math.max(-10, cur - 1); _drawCanvas(); e.preventDefault(); }
+    if (e.key === 'ArrowRight') { _adjOffsets[key] = Math.min(15, cur + 1); _drawCanvas(); e.preventDefault(); }
+  });
+}
+
+// 字符区域命中：点击字符靠近左/右边缘 → 触发对应边界拖拽
+function _hitCharEdge(px, py) {
+  const R = 15;
+  for (let li = 0; li < _adjLines.length; li++) {
+    const line = _adjLines[li];
+    const y = line.chars[0].y, h = line.chars[0].h;
+    if (py < y || py > y + h) continue;
+    for (let ci = 0; ci < line.chars.length; ci++) {
+      const e = _charEdges(line, ci);
+      const x = e.left, bw = e.right - e.left;
+      if (bw < 2) continue;
+      // 点在字符框内
+      if (px >= x && px <= x + bw) {
+        const dL = px - x, dR = (x + bw) - px;
+        if (dL < dR && dL < R) return { line: li, bound: ci };       // 靠近左边
+        if (dR <= dL && dR < R) return { line: li, bound: ci + 1 };  // 靠近右边
+        // 中间区域：窄字符默认选左边界
+        if (bw < 25) return { line: li, bound: ci };
+      }
+    }
+  }
+  return null;
+}
+
+function _eventPos(e) {
+  const rect = _adjCanvas.getBoundingClientRect();
+  return { x: (e.clientX - rect.left) / _adjScale, y: (e.clientY - rect.top) / _adjScale };
+}
+
+function _hitBoundary(px, py) {
+  const R = 10;  // 命中半径
+  for (let li = 0; li < _adjLines.length; li++) {
+    const line = _adjLines[li];
+    const y = line.chars[0].y, h = line.chars[0].h;
+    // y 范围放宽一点方便命中
+    if (py < y - 4 || py > y + h + 4) continue;
+    for (let bi = 0; bi <= line.chars.length; bi++) {
+      const bx = line.bounds[bi] + (_adjOffsets[`${li}_${bi}`] || 0);
+      if (Math.abs(px - bx) < R) return { line: li, bound: bi };
+    }
+  }
+  return null;
+}
+
+function _updateStatus() {
+  const el = document.getElementById('adjustStatus');
+  if (!el) return;
+  let c = 0;
+  Object.values(_adjOffsets).forEach(v => { if (v !== 0) c++; });
+  el.textContent = c > 0 ? `${c}个边界已调整` : '';
+}
+
+window._saveAdjust = async function() {
+  if (!_adjImageHash) { alert('无图像标识'); return; }
+  const clean = {};
+  Object.entries(_adjOffsets).forEach(([k, v]) => { if (v !== 0) clean[k] = v; });
+  try {
+    const res = await fetch(`/char_adjustments/${_adjImageHash}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ char_margins: clean }),
+    });
+    if (res.ok) alert('✅ 已保存！');
+    else alert('保存失败');
+  } catch(e) { alert('保存失败: ' + e.message); }
+};
+
+window._resetAdjust = function() { _adjOffsets = {}; _drawCanvas(); };

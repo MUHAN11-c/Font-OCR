@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OCR 识别过程可视化 · 18 阶段</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<header class="header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo">🔬</span>
+      <div>
+        <h1>OCR 识别过程可视化</h1>
+        <p>PaddleOCR PP-OCRv6 全管线 · 18 阶段完整拆解</p>
+      </div>
+    </div>
+    <div class="header-badge" id="devBadge">加载中...</div>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- ═══ 左侧: 阶段导航 ═══ -->
+  <nav class="timeline-nav" id="timelineNav">
+    <h3>📋 管线阶段导航</h3>
+    <div class="tl-progress" id="tlProgress">0 / 18</div>
+    <div class="timeline-list" id="timelineList">
+      <!-- JS 动态生成 -->
+    </div>
+  </nav>
+
+  <!-- ═══ 右侧: 主内容 ═══ -->
+  <main class="content">
+
+    <!-- 上传区 -->
+    <section class="upload-section" id="uploadSection">
+      <div class="dropzone" id="dropzone">
+        <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="56" height="56">
+          <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <p>拖拽图片到此处开始分析</p>
+        <p class="hint">支持 JPG / PNG / BMP · 将展示 18 个阶段的完整 OCR 处理过程</p>
+        <label class="btn-upload" for="fileInput">📁 选择图片开始</label>
+        <input type="file" id="fileInput" accept="image/*" hidden>
+      </div>
+    </section>
+
+    <!-- 加载 -->
+    <div class="loading" id="loading">
+      <div class="pipeline-anim"><div class="pipe-stage"></div><div class="pipe-stage"></div><div class="pipe-stage"></div><div class="pipe-stage"></div><div class="pipe-stage"></div></div>
+      <p>OCR 管线处理中，正在生成 18 个阶段的可视化图像...</p>
+    </div>
+
+    <!-- 错误 -->
+    <div class="error-box" id="errorBox"></div>
+
+    <!-- 阶段卡片容器 -->
+    <div class="stages-container" id="stagesContainer"></div>
+
+  </main>
+</div>
+
+<!-- 图片全屏预览 -->
+<div class="lightbox" id="lightbox">
+  <span class="lightbox-close" id="lightboxClose">&times;</span>
+  <img id="lightboxImg" src="" alt="预览">
+</div>
+
+<script src="/static/js/main.js"></script>
+</body>
+</html>

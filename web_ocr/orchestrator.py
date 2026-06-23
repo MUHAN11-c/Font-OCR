@@ -15,7 +15,8 @@ from char_database import get_char_features
 
 def run_inspection(img, gray, ocr_results, ocr_template,
                    wb_for_results, words_for_draw,
-                   char_polys_for_results, runtime_params) -> dict:
+                   char_polys_for_results, runtime_params,
+                   ctc_char_regions=None) -> dict:
     pass_count = fail_count = 0
     quality_visuals = []
     char_qualities = []  # 字符级质量（逐词）
@@ -57,12 +58,28 @@ def run_inspection(img, gray, ocr_results, ocr_template,
                        int(b[2]) - r['x'], int(b[3]) - r['y']]
                       for b in wb_global]
 
-        # 构建逐字符区域：垂直投影拆分（比 CTC text_word_region 更准确）
-        # 镭雕字符笔画细、间距清晰，垂直投影能精确定位单字符边界
-        # CTC 对齐存在字符重叠/多字合并问题，不适用于逐字质量分析
+        # 构建逐字符区域
+        # 优先：CTC+分水岭（OCR种子指导CV分割，覆盖率93-97%）
+        # 其次：垂直投影拆分
+        # 回退：OCR原生单字符框
         char_regions = None
         char_polys_line = char_polys_for_results[idx] if char_polys_for_results and idx < len(char_polys_for_results) else None
-        if wb_roi:
+
+        if ctc_char_regions is not None:
+            # CTC+分水岭预计算区域（app.py 传入）
+            # 筛选属于当前行 (r) 的字符
+            x1_r, y1_r = r['x'], r['y']
+            x2_r_img = min(img.shape[1], x1_r + r['w'])
+            y2_r_img = min(img.shape[0], y1_r + r['h'])
+            line_regions = [
+                (cx1 - x1_r, cx2 - x1_r, ch, False)
+                for cx1, cy1, cx2, cy2, ch in ctc_char_regions
+                if abs(cy1 - y1_r) < 8 and cx1 >= x1_r - 2 and cx2 <= x2_r_img + 2
+            ]
+            if line_regions:
+                char_regions = line_regions
+
+        if not char_regions and wb_roi:
             # build_char_regions 需要完整 ROI 尺寸的 gray/binary 图像
             # wb_roi 是 ROI 内坐标, 局部分割需按此坐标索引灰度图
             x1_r, y1_r = r['x'], r['y']

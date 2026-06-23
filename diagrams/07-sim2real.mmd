@@ -1,0 +1,11 @@
+graph LR
+    A["Isaac Lab仿真<br/>4096并行环境<br/>100K FPS训练"] -->|"教师策略<br/>PPO/SAC"| B["域随机化<br/>光照/纹理/位置<br/>±10%变化"]
+    B -->|"蒸馏"| C["学生策略<br/>仅真实传感器观测<br/>行为克隆+残差RL"]
+    C -->|"ONNX/TensorRT"| D["ROS2节点<br/>Jetson推理<br/>30Hz控制"]
+    D -->|"部署"| E["真实机器人<br/>Sim-to-Real<br/>零样本迁移"]
+
+    style A fill:#e3f2fd
+    style B fill:#fff3e0
+    style C fill:#e8f5e9
+    style D fill:#fce4ec
+    style E fill:#c8e6c9

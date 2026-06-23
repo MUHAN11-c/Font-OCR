@@ -82,8 +82,20 @@
           <span class="toggle-switch" id="annotToggle" style="font-size:0.65em;background:#e2e8f0;padding:2px 10px;border-radius:10px;cursor:pointer;user-select:none;font-weight:400" onclick="window._switchAnnot()">
             <span id="annotModeLabel">字符级</span>
           </span>
+          <span style="margin-left:auto;font-size:0.65em;color:#94a3b8" id="adjustHint">🖱 拖拽字符框左右边缘调整</span>
         </h3>
-        <img id="annotImg" alt="annotated" style="max-width:100%">
+        <div style="width:100%">
+          <div style="margin-bottom:4px;font-size:0.7em;color:#64748b">📸 原图 + 字符框（拖拽边缘调整）</div>
+          <canvas id="annotCanvas" style="cursor:default;display:block;max-width:100%"></canvas>
+          <div style="margin:8px 0 4px;font-size:0.7em;color:#64748b">🔤 白底 + 文字标注</div>
+          <canvas id="rightCanvas" style="display:block;max-width:100%"></canvas>
+          <img id="annotImg" alt="annotated" style="max-width:100%;display:none">
+        </div>
+        <div style="margin-top:4px;display:flex;gap:6px;align-items:center">
+          <button onclick="window._saveAdjust()" style="font-size:0.75em;padding:3px 12px;background:#dcfce7;border:1px solid #86efac;border-radius:4px;cursor:pointer;font-weight:600">💾 保存调整</button>
+          <button onclick="window._resetAdjust()" style="font-size:0.75em;padding:3px 10px;background:#fee2e2;border:1px solid #fca5a5;border-radius:4px;cursor:pointer">重置</button>
+          <span style="font-size:0.7em;color:#94a3b8" id="adjustStatus"></span>
+        </div>
       </div>
     </div>
 
@@ -98,6 +110,7 @@
       </h3>
       <div id="charGrid"></div>
     </div>
+
 
     <!-- 识别文本列表（可折叠） -->
     <div class="texts">

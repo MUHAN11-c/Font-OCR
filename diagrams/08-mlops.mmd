@@ -1,0 +1,16 @@
+graph LR
+    A["📊 数据采集<br/>ROS2 Bag/MCAP"] -->|"DVC版本管理"| B["🧪 实验跟踪<br/>MLflow/WandB"]
+    B -->|"选择最佳模型"| C["🏋️ 训练<br/>Isaac Lab仿真"]
+    C -->|"导出"| D["📦 模型打包<br/>ONNX/TensorRT<br/>Docker镜像"]
+    D -->|"GitOps推送"| E["🚀 金丝雀部署<br/>1-2台机器人<br/>验证24h"]
+    E -->|"验证通过"| F["🌐 全量推送<br/>边缘K8s集群"]
+    F -->|"监控"| G["📈 Prometheus<br/>性能漂移告警"]
+    G -.->|"触发重训练"| A
+
+    style A fill:#e3f2fd
+    style B fill:#fff3e0
+    style C fill:#e8f5e9
+    style D fill:#fce4ec
+    style E fill:#f3e5f5
+    style F fill:#c8e6c9
+    style G fill:#ffcdd2
